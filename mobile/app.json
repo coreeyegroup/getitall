@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Get It All Sandbox",
+    "slug": "getitall-sandbox",
+    "scheme": "getitall-sandbox",
+    "version": "0.5.0",
+    "orientation": "portrait",
+    "ios": {
+      "bundleIdentifier": "in.getitall.sandbox",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "127.0.0.1": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            }
+          }
+        }
+      }
+    },
+    "android": {
+      "package": "in.getitall.sandbox",
+      "allowBackup": false
+    },
+    "plugins": [
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ],
+      "./with-loopback-android.cjs"
+    ]
+  }
+}

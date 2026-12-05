@@ -14,3 +14,11 @@ jobs:
           node-version: 24.22.3
       - run: node --test
       - run: bash -n getitall && bash -n ops/deploy.sh && bash -n ops/package.sh
+      - name: Install locked mobile dependencies
+        working-directory: mobile
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Export Android and iOS bundles
+        working-directory: mobile
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: npm run bundle

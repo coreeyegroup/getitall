@@ -159,20 +159,36 @@ export function createStore(path, sessionKey, now = Date.now) {
     catalog: (city, kind) => all(listingSelect + ' AND l.city_id=? AND l.kind=? ORDER BY l.name',
       new Date().toISOString(), city, kind),
     listing: id => get(listingSelect + ' AND l.id=?', new Date().toISOString(), id),
-    signIn(actor) {
+    signIn(actor, channel = 'web') {
       if (!get('SELECT 1 FROM actor WHERE id=?', actor)) fail(401, 'Sandbox sign-in failed.')
       const token = randomToken()
       transaction(() => {
         run('DELETE FROM session WHERE expires <= ?', Date.now())
-        run('INSERT INTO session VALUES (?,?,?,?)', hash(token), actor, randomToken(), Date.now() + 8 * 3600000)
+        run('INSERT INTO session VALUES (?,?,?,?)', hash(channel === 'mobile' ? 'mobile:' + token : token), actor, randomToken(), Date.now() + 8 * 3600000)
       })
       return token
     },
-    session(token) {
+    session(token, channel = 'web') {
       return get(`SELECT s.actor_id,s.csrf,a.name FROM session s JOIN actor a ON a.id=s.actor_id
-        WHERE digest=? AND expires>?`, hash(token), Date.now())
+        WHERE digest=? AND expires>?`, hash(channel === 'mobile' ? 'mobile:' + token : token), Date.now())
     },
-    signOut: token => run('DELETE FROM session WHERE digest=?', hash(token)),
+    signOut: (token, channel = 'web') =>
+      run('DELETE FROM session WHERE digest=?', hash(channel === 'mobile' ? 'mobile:' + token : token)),
+    mobileActivity(actor) {
+      return all(`SELECT p.id,'product' AS kind,p.state,p.amount,p.currency,p.zone,
+        (SELECT name FROM product_line l WHERE l.order_id=p.id ORDER BY l.rowid LIMIT 1) AS title
+        FROM product_order p WHERE p.customer_id=? AND EXISTS (
+          SELECT 1 FROM grant_scope g WHERE g.actor_id=p.customer_id AND g.city_id=p.city_id AND g.role='customer')
+        UNION ALL
+        SELECT b.id,'service',b.state,b.amount,b.currency,b.zone,l.name FROM service_booking b
+          JOIN listing l ON l.id=b.slot_id WHERE b.customer_id=? AND EXISTS (
+            SELECT 1 FROM grant_scope g WHERE g.actor_id=b.customer_id AND g.city_id=b.city_id AND g.role='customer')
+        UNION ALL
+        SELECT s.id,'legacy',s.state,s.amount,s.currency,s.zone,s.description FROM sale s
+          WHERE s.customer_id=? AND EXISTS (
+            SELECT 1 FROM grant_scope g WHERE g.actor_id=s.customer_id AND g.city_id=s.city_id AND g.role='customer')
+        ORDER BY kind,title,id LIMIT 100`, actor, actor, actor)
+    },
     setCity(actor, id, enabled) {
       if (enabled !== '0' && enabled !== '1') fail(400, 'Choose a city status.')
       return transaction(() => {

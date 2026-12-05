@@ -94,11 +94,22 @@ function transactionList(rows) {
 
 const productView = productPages({ escape, form, money, date })
 const serviceView = servicePages({ escape, form, money, date })
+const mobileReads = new Set(['/health', '/sign-in', '/session', '/activity', '/cart', '/products', '/services'])
+const mobileWrites = new Set(['/sign-in', '/sign-out', '/product-action', '/service-action', '/checkout', '/action'])
+const mobileActions = {
+  '/product-action': new Set(['cart_item', 'hold_cart', 'cancel_hold', 'request_return', 'open_case']),
+  '/service-action': new Set(['reserve', 'cancel_hold', 'reschedule', 'support', 'safety', 'decide_extra', 'accept_rework_slot']),
+  '/action': new Set(['cancel', 'request_refund']),
+}
 
 export function createApp(revision = 'development', options = {}) {
   const accessEnabled = typeof options.accessCode === 'string' && options.accessCode.length >= 24
   const store = createStore(options.dbPath ?? ':memory:', accessEnabled ? options.accessCode : randomUUID(), options.now)
   const signInAttempts = new Map()
+  const mobileCustomer = actor => {
+    const roles = store.roles(actor)
+    return roles.length === 1 && roles[0] === 'customer'
+  }
   const app = createServer(async (request, response) => {
     const requestId = randomUUID()
     response.setHeader('X-Request-Id', requestId)
@@ -118,18 +129,40 @@ export function createApp(revision = 'development', options = {}) {
     if (!url) return json(400, { error: 'Invalid request target.', requestId })
     const path = url.pathname
     const api = path.startsWith('/api/v1/')
-    const route = api ? path.slice(7) : path
+    const mobile = path.startsWith('/api/v1/mobile/')
+    const route = mobile ? path.slice('/api/v1/mobile'.length) : api ? path.slice(7) : path
+    const channel = mobile ? 'mobile' : 'web'
     const cookie = request.headers.cookie?.match(/(?:^|;\s*)getitall_session=([a-f0-9]{64})(?:;|$)/)?.[1]
+    const token = mobile ? request.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] : cookie
+    const readSession = () => {
+      const current = accessEnabled && token ? store.session(token, channel) : undefined
+      return current && (!mobile || mobileCustomer(current.actor_id)) ? current : undefined
+    }
     let session
     const render = (status, title, body) => send(status, htmlType, page(path, session, title, body))
     try {
       checkOrigin(request)
-      session = accessEnabled && cookie ? store.session(cookie) : undefined
+      session = readSession()
       let actor = session?.actor_id
       const details = route.match(/^\/activity\/([a-f0-9-]{36})$/)?.[1]
       const productId = route.match(/^\/product-orders\/([a-f0-9-]{36})$/)?.[1]
       const serviceId = route.match(/^\/service-bookings\/([a-f0-9-]{36})$/)?.[1]
       const offerId = route.match(/^\/listing\/([a-z0-9-]{1,50})$/)?.[1]
+      if (mobile) {
+        if (request.method === 'POST' && !mobileWrites.has(route) ||
+            ['GET','HEAD'].includes(request.method) && !(mobileReads.has(route) || details || productId || serviceId || offerId)) {
+          throw new DomainError(404, 'Mobile endpoint not found.')
+        }
+        if (route !== '/health' && route !== '/sign-in' && !session) throw new DomainError(401, 'Sign in to continue.')
+        if (request.method === 'GET' || request.method === 'HEAD') {
+          if (route === '/session') return json(200, { contract: 1, actor: session.actor_id, name: session.name })
+          if (route === '/activity') {
+            store.product.expire()
+            store.service.expire()
+            return json(200, { items: store.mobileActivity(actor) })
+          }
+        }
+      }
 
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
@@ -149,17 +182,23 @@ export function createApp(revision = 'development', options = {}) {
             signInAttempts.set(bucket, window)
           }
           if (window.attempts >= 10) throw new DomainError(429, 'Too many attempts. Try again in a minute.')
-          if (typeof fields.actor !== 'string' || !hasAccessCode(fields.code, options.accessCode)) {
+          if (typeof fields.actor !== 'string' || !hasAccessCode(fields.code, options.accessCode) ||
+              (mobile && !mobileCustomer(fields.actor))) {
             window.attempts += 1
             throw new DomainError(401, 'Sandbox sign-in failed.')
           }
-          const next = store.signIn(fields.actor)
+          const next = store.signIn(fields.actor, channel)
+          if (mobile) {
+            if (token) store.signOut(token, channel)
+            const profile = store.session(next, channel)
+            return json(200, { contract: 1, actor: profile.actor_id, name: profile.name, token: next, csrf: profile.csrf })
+          }
           if (cookie) store.signOut(cookie)
           response.setHeader('Set-Cookie', `getitall_session=${next}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`)
           return api ? json(200, { actor: fields.actor, csrf: store.session(next).csrf }) : redirect('/workspace')
         }
 
-        session = accessEnabled && cookie ? store.session(cookie) : undefined
+        session = readSession()
         actor = session?.actor_id
         if (!session) throw new DomainError(401, 'Sign in to continue.')
         if (session.csrf !== (api ? request.headers['x-csrf-token'] : fields.csrf)) {
@@ -168,8 +207,12 @@ export function createApp(revision = 'development', options = {}) {
         for (const value of Object.values(fields)) {
           if (typeof value !== 'string') throw new DomainError(400, 'All command fields must be strings.')
         }
+        if (mobile && mobileActions[route] && !mobileActions[route].has(fields.action)) {
+          throw new DomainError(403, 'Action unavailable to mobile customers.')
+        }
         if (route === '/sign-out') {
-          store.signOut(cookie)
+          store.signOut(token, channel)
+          if (mobile) return json(200, { signedOut: true })
           response.setHeader('Set-Cookie', 'getitall_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
           return api ? json(200, { signedOut: true }) : redirect('/')
         }
@@ -184,6 +227,9 @@ export function createApp(revision = 'development', options = {}) {
         if (route === '/checkout') {
           store.product.expire()
           store.service.expire()
+          if (mobile && store.listing(fields.listing ?? '')?.kind !== 'service') {
+            throw new DomainError(409, 'Use the product cart for product checkout.')
+          }
           const id = store.checkout(actor, fields)
           return api ? json(200, { id }) : redirect('/activity/' + id)
         }
@@ -206,7 +252,9 @@ export function createApp(revision = 'development', options = {}) {
         store.service.expire()
         if (serviceId) {
           const record = store.service.details(actor, serviceId)
-          return api ? json(200, record) : render(200, record.current.name, serviceView.bookingPage(session, record))
+          const link = record.booking.customer_id === actor
+            ? `<p><a href="getitall-sandbox://return?kind=service&amp;id=${serviceId}">Open in sandbox app</a></p>` : ''
+          return api ? json(200, record) : render(200, record.current.name, link + serviceView.bookingPage(session, record))
         }
         const record = store.service.desk(actor)
         return api ? json(200, record) : render(200, 'Service workspace', serviceView.desk(session, record))
@@ -216,7 +264,9 @@ export function createApp(revision = 'development', options = {}) {
         store.product.expire()
         if (productId) {
           const record = store.product.details(actor, productId)
-          return api ? json(200, record) : render(200, 'Product order', productView.orderPage(session, record))
+          const link = record.order.customer_id === actor
+            ? `<p><a href="getitall-sandbox://return?kind=product&amp;id=${productId}">Open in sandbox app</a></p>` : ''
+          return api ? json(200, record) : render(200, 'Product order', link + productView.orderPage(session, record))
         }
         if (route === '/cart') {
           const record = store.product.cart(actor)
@@ -235,7 +285,8 @@ export function createApp(revision = 'development', options = {}) {
         '<div class="links"><a href="/products">Browse products</a><a href="/services">Browse services</a></div>')
       if (route === '/sign-in') {
         const enabled = accessEnabled
-        if (api) return json(200, { enabled, actors: enabled ? store.actors() : [] })
+        if (api) return json(200, { enabled, ...(mobile ? { contract: 1 } : {}),
+          actors: enabled ? store.actors().filter(item => !mobile || mobileCustomer(item.id)) : [] })
         const actors = store.actors().map(item => `<option value="${item.id}">${escape(item.name)}</option>`).join('')
         return render(200, 'Sandbox sign-in', enabled
           ? form('/sign-in', null, `<label>Demo account<select name="actor">${actors}</select></label>
@@ -251,7 +302,7 @@ export function createApp(revision = 'development', options = {}) {
         const selected = cities.find(item => item.id === city)
         if (!selected) throw new DomainError(404, 'City not found.')
         const rows = store.catalog(city, kind)
-        if (api) return json(200, { city: selected, listings: rows })
+        if (api) return json(200, { city: selected, listings: rows, ...(mobile ? { cities } : {}) })
         const options = cities.map(item => `<option value="${item.id}"${city === item.id ? ' selected' : ''}>${escape(item.name)}</option>`).join('')
         const cards = rows.map(item => `<li><h2><a href="/listing/${item.id}">${escape(item.name)}</a></h2>
           <p>${escape(item.partner)} · ${escape(item.zone)}</p><p><strong>${money(item.price, item.currency)}</strong>
@@ -265,7 +316,7 @@ export function createApp(revision = 'development', options = {}) {
         store.service.expire()
         const item = store.listing(offerId)
         if (!item) throw new DomainError(404, 'Listing unavailable.')
-        if (api) return json(200, item)
+        if (api) return json(200, mobile ? { ...item, servicePilot: Boolean(store.service.slot(item.id)) } : item)
         const details = `<p class="intro">${escape(item.description)}</p><dl><dt>Partner</dt><dd>${escape(item.partner)}</dd>
           <dt>Coverage</dt><dd>${escape(item.zone)}</dd><dt>Total</dt><dd>${money(item.price, item.currency)}</dd>
           ${item.slot_start ? `<dt>Appointment</dt><dd>${date(item.slot_start, item.timezone)} to ${date(item.slot_end, item.timezone)}</dd>` : ''}</dl>`

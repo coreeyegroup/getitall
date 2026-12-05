@@ -1,0 +1,22 @@
+{
+  "name": "getitall-mobile-sandbox",
+  "version": "0.5.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start --localhost",
+    "android": "npm run prebuild:android && expo run:android --variant release --no-bundler",
+    "ios": "npm run prebuild:ios && expo run:ios --configuration Release --no-bundler",
+    "bundle": "expo export --platform android --platform ios --output-dir dist",
+    "prebuild:android": "expo prebuild --platform android --template expo-template-bare-minimum@56.0.38 --no-install",
+    "prebuild:ios": "expo prebuild --platform ios --template expo-template-bare-minimum@56.0.38 --no-install"
+  },
+  "dependencies": {
+    "expo": "56.0.24",
+    "expo-crypto": "~56.0.5",
+    "expo-secure-store": "~56.0.4",
+    "react": "19.2.3",
+    "react-native": "0.85.3",
+    "react-native-safe-area-context": "~5.7.0"
+  }
+}

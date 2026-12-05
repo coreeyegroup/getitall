@@ -21,7 +21,7 @@ test('identifies the running commit and sandbox', async () => {
   const response = await fetch(`${base}/health`)
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), {
-    project: 'getitall', status: 'ok', mode: 'sandbox', version: '0.4.0', revision,
+    project: 'getitall', status: 'ok', mode: 'sandbox', version: '0.5.0', revision,
   })
 })
 

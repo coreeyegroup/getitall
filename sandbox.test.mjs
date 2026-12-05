@@ -368,7 +368,7 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
       if (response?.ok) {
         const health = await response.json()
         assert.equal(health.revision, revision)
-        assert.equal(health.version, '0.4.0')
+        assert.equal(health.version, '0.5.0')
         return { url, child }
       }
       await delay(50)
