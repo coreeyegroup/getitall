@@ -12,6 +12,7 @@ RuntimeDirectory=getitall
 RuntimeDirectoryMode=0700
 EnvironmentFile=-/etc/getitall/sandbox.env
 EnvironmentFile=-/etc/getitall/account.env
+EnvironmentFile=-/etc/getitall/admin.env
 Restart=on-failure
 NoNewPrivileges=yes
 PrivateTmp=yes

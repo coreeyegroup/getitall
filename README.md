@@ -6,7 +6,9 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 ## Named sandbox access
 
-[Named access operations](docs/named-access.md) covers enabling individual logins, assigning the existing dashboard accounts, managing passphrases and revoking access. For private development, version 0.7.1 defaults to a six-character minimum and one hidden password prompt. The minimum and optional confirmation can be configured.
+[Named access operations](docs/named-access.md) covers enabling individual logins, assigning the existing dashboard accounts, managing passphrases and revoking access. For private development, named sign-in defaults to a six-character minimum and one hidden password prompt. The minimum and optional confirmation can be configured.
+
+[Admin HTTPS setup](docs/admin-https.md) covers opening the Main Admin dashboard in a browser with Cloudflare Access and a named account.
 
 ## Phase 5 dashboards and city rollout
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { randomBytes,randomUUID } from 'node:crypto'
+import { generateKeyPairSync,randomBytes,randomUUID,sign } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { request } from 'node:http'
@@ -53,9 +53,9 @@ async function fixture(t) {
     await Promise.all([...cleanups.values()].map(cleanup => cleanup()))
     await rm(folder,{ recursive:true,force:true })
   })
-  async function start(filename = dbPath, named = true, minPasswordLength) {
+  async function start(filename = dbPath, named = true, minPasswordLength, adminAccess) {
     const socket = join(folder,'identity-' + randomUUID() + '.sock')
-    const options = { dbPath:filename,accessCode:code,...(named ? {
+    const options = { dbPath:filename,accessCode:code,adminAccess,...(named ? {
       accessMode:'account',sessionKey:key,minPasswordLength,...(unix ? { controlSocket:socket } : {}),
     } : {}) }
     const app = createApp('test',options)
@@ -205,4 +205,116 @@ test('password minimum is configurable and stricter settings preserve existing s
   assert.equal((await call(service.origin,'/dashboard/admin',{ cookie:account.cookie })).status,401)
   assert.throws(() => createApp('test',{ accessMode:'account',sessionKey:randomBytes(32).toString('hex'),minPasswordLength:5 }),
     /whole number from 6 to 128/)
+})
+
+test('admin HTTPS verifies Cloudflare and keeps browser sessions bound to one identity',async t => {
+  const { start } = await fixture(t)
+  const host = 'admin.getitall.in'
+  const issuer = 'https://marketplace-team.cloudflareaccess.com'
+  const audience = 'a'.repeat(64)
+  let now = Date.now()
+  const signing = generateKeyPairSync('rsa',{ modulusLength:2048 })
+  const rotated = generateKeyPairSync('rsa',{ modulusLength:2048 })
+  const jwk = (key,kid) => ({ ...key.publicKey.export({ format:'jwk' }),kid,alg:'RS256',use:'sig' })
+  let keys = [jwk(signing,'primary')]
+  let fetches = 0
+  let offline = false
+  const { manage,origin } = await start(undefined,true,undefined,{
+    host,issuer,audience,now:() => now,
+    fetchKeys:async (url,options) => {
+      assert.equal(url,issuer + '/cdn-cgi/access/certs')
+      assert.equal(options.redirect,'error')
+      fetches++
+      if (offline) throw new Error('offline')
+      return Response.json({ keys })
+    },
+  })
+  const password = passphrase()
+  const email = 'owner@example.com'
+  for (const [actor,login] of [['operator','owner-admin'],['operator-two','mysuru-admin'],['customer','local-buyer']]) {
+    assert.equal((await manage({ action:'provision',actor,login,password })).status,200)
+  }
+  assert.equal((await manage({ action:'bind-access',login:'local-buyer',email })).status,403)
+  assert.equal((await manage({ action:'bind-access',login:'owner-admin',email:'Owner@Example.com' })).status,200)
+  assert.equal((await manage({ action:'bind-access',login:'mysuru-admin',email })).status,409)
+  const jwt = (overrides = {}, kid = 'primary', key = signing) => {
+    const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const data = encode({ alg:'RS256',kid }) + '.' + encode({
+      type:'app',iss:issuer,aud:[audience],exp:Math.floor(now / 1000) + 3600,sub:'access-user-1',email,...overrides,
+    })
+    return data + '.' + sign('RSA-SHA256',Buffer.from(data),key.privateKey).toString('base64url')
+  }
+  const browser = (path, { token, cookie, fields, postOrigin = 'https://' + host } = {}) => new Promise((resolve,reject) => {
+    const body = fields ? new URLSearchParams(fields).toString() : undefined
+    const client = request(origin + path,{
+      method:fields ? 'POST' : 'GET',
+      headers:{ Host:host, 'X-Forwarded-Proto':'https', 'Cf-Access-Authenticated-User-Email':email,
+        ...(token ? { 'Cf-Access-Jwt-Assertion':token } : {}), ...(cookie ? { Cookie:cookie } : {}),
+        ...(fields ? { Origin:postOrigin,'Content-Type':'application/x-www-form-urlencoded' } : {}),
+      },
+    },response => {
+      const parts = []
+      response.on('data',chunk => parts.push(chunk))
+      response.on('end',() => resolve({ status:response.statusCode, headers:response.headers, body:Buffer.concat(parts).toString() }))
+    })
+    client.on('error',reject)
+    client.end(body)
+  })
+
+  assert.equal((await browser('/dashboard/admin')).status,403)
+  for (const token of [jwt({ aud:['wrong-app'] }),jwt({ type:'org' }),jwt({ iss:'https://other.cloudflareaccess.com' }),
+    jwt({ exp:Math.floor(now / 1000) }),jwt({ nbf:Math.floor(now / 1000) + 30 })]) {
+    assert.equal((await browser('/sign-in',{ token })).status,403)
+  }
+  assert.equal(fetches,0)
+  assert.equal((await browser('/sign-in',{ token:jwt({},'primary',rotated) })).status,403)
+  const token = jwt()
+  assert.equal((await browser('/sign-in',{ token:jwt({ email:'stranger@example.com' }) })).status,403)
+  assert.equal((await browser('/sign-in',{ token })).status,200)
+  assert.equal(fetches,1)
+  assert.equal((await browser('/api/v1/sign-in',{ token })).status,404)
+  assert.equal((await browser('/api/v1/mobile/sign-in',{ token })).status,404)
+  assert.equal((await browser('/sign-in',{ token,fields:{ login:'mysuru-admin',password } })).status,401)
+  const fields = { login:'owner-admin',password }
+  assert.equal((await browser('/sign-in',{ token,fields,postOrigin:'https://getitall.in' })).status,403)
+  const login = await browser('/sign-in',{ token,fields })
+  assert.equal(login.status,303)
+  assert.equal(login.headers.location,'/dashboard/admin')
+  assert.match(login.headers['set-cookie'][0],/^__Host-getitall_admin=[a-f0-9]{64}; HttpOnly; SameSite=Strict; Path=\/; Secure;/)
+  const cookie = login.headers['set-cookie'][0].split(';')[0]
+  const dashboard = await browser('/dashboard/admin',{ token,cookie })
+  assert.equal(dashboard.status,200)
+  assert.match(dashboard.body,/<h1>Main Admin<\/h1>/)
+  assert.equal((await browser('/dashboard/admin',{ cookie })).status,403)
+  assert.equal((await browser('/dashboard/admin',{ token:jwt({ sub:'new-subject' }),cookie })).status,401)
+  const local = await signIn(origin,'owner-admin',password)
+  assert.equal((await browser('/dashboard/admin',{ token,cookie:local.cookie.replace('getitall_session','__Host-getitall_admin') })).status,401)
+  assert.equal((await call(origin,'/dashboard/admin',{ cookie:cookie.replace('__Host-getitall_admin','getitall_session') })).status,401)
+  const forwarded = { 'X-Forwarded-Proto':'https' }
+  assert.equal((await call(origin,'/products',{ headers:forwarded })).status,200)
+  assert.equal((await call(origin,'/dashboard/admin',{ cookie:local.cookie,headers:forwarded })).status,404)
+  assert.equal((await browser('/sign-out',{ token,cookie,fields:{ csrf:'wrong' } })).status,403)
+  const csrf = dashboard.body.match(/name="csrf" value="([a-f0-9]+)"/)?.[1]
+  assert.ok(csrf)
+  const city = { city:'bengaluru',dashboard:'1',csrf }
+  assert.equal((await browser('/city',{ token,cookie,fields:{ ...city,enabled:'0' } })).status,303)
+  assert.match((await browser('/dashboard/admin',{ token,cookie })).body,/<p>Paused<\/p>/)
+  assert.equal((await browser('/city',{ token,cookie,fields:{ ...city,enabled:'1' } })).status,303)
+  assert.equal((await browser('/sign-out',{ token,cookie,fields:{ csrf } })).status,303)
+  assert.equal((await browser('/dashboard/admin',{ token,cookie })).status,401)
+  const second = await browser('/sign-in',{ token,fields })
+  const secondCookie = second.headers['set-cookie'][0].split(';')[0]
+  assert.equal((await manage({ action:'unbind-access',login:'owner-admin' })).status,200)
+  assert.equal((await browser('/dashboard/admin',{ token,cookie:secondCookie })).status,403)
+  assert.equal((await manage({ action:'bind-access',login:'owner-admin',email })).status,200)
+  assert.equal((await browser('/dashboard/admin',{ token,cookie:secondCookie })).status,401)
+  now += 31000
+  keys = [jwk(rotated,'next')]
+  assert.equal((await browser('/sign-in',{ token:jwt({},'next',rotated) })).status,200)
+  assert.equal(fetches,2)
+  now += 601000
+  offline = true
+  assert.equal((await browser('/sign-in',{ token:jwt({},'next',rotated) })).status,503)
+  assert.equal(fetches,3)
+  assert.throws(() => createApp('test',{ accessMode:'account',adminAccess:{ host,issuer } }),/Admin HTTPS requires/)
 })

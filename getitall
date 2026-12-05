@@ -28,8 +28,8 @@ case "${1:-}" in
         fi
         printf '%s' "$password" | sudo "$account_bin" "$@"
         ;;
-      list|audit|disable|enable|revoke) sudo "$account_bin" "$@" ;;
-      *) printf 'Usage: bash ./getitall account list|audit|provision ACTOR LOGIN|reset LOGIN|disable LOGIN|enable LOGIN|revoke LOGIN\n' >&2; exit 2 ;;
+      list|audit|disable|enable|revoke|bind-access|unbind-access) sudo "$account_bin" "$@" ;;
+      *) printf 'Usage: bash ./getitall account list|audit|provision ACTOR LOGIN|reset LOGIN|disable LOGIN|enable LOGIN|revoke LOGIN|bind-access LOGIN EMAIL|unbind-access LOGIN\n' >&2; exit 2 ;;
     esac
     exit ;;
   --help|-h) printf 'Usage: bash ./getitall install|update|account\n'; exit ;;

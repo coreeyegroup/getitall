@@ -12,6 +12,7 @@ const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', impo
 const serviceMigration = readFileSync(new URL('./db/003-service-pilot.sql', import.meta.url), 'utf8')
 const rolloutMigration = readFileSync(new URL('./db/004-city-rollout.sql', import.meta.url), 'utf8')
 const accountsMigration = readFileSync(new URL('./db/005-named-access.sql', import.meta.url), 'utf8')
+const adminAccessMigration = readFileSync(new URL('./db/006-admin-access.sql', import.meta.url), 'utf8')
 const randomToken = () => randomBytes(32).toString('hex')
 
 export class DomainError extends Error {
@@ -84,6 +85,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='service_journal'")) db.exec(serviceMigration)
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='city_rollout_sample'")) db.exec(rolloutMigration)
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='identity_event'")) db.exec(accountsMigration)
+    if (!get("SELECT 1 FROM sqlite_schema WHERE name='named_access_binding'")) db.exec(adminAccessMigration)
   })
 
   function audit(actor, city, id, action, detail) {
@@ -153,11 +155,12 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
       AND ((l.kind='product' AND r.products=0) OR (l.kind='service' AND r.services=0)))
     AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
+  const dashboard = createDashboards({ get, all, rollout, fail })
   return {
     db,
     rollout,
-    accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength }),
-    dashboard: createDashboards({ get, all, rollout, fail }),
+    accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength,adminEligible:actor => dashboard.choices(actor).includes('admin') }),
+    dashboard,
     product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
     service: createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
     actors: () => all('SELECT * FROM actor ORDER BY id'),

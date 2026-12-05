@@ -8,6 +8,7 @@ import { productPages } from './product-pages.mjs'
 import { servicePages } from './service-pages.mjs'
 import { dashboardPages, dashboardTitles } from './dashboard-pages.mjs'
 import { createAccountControl } from './account-control.mjs'
+import { createAccessGateway } from './access-gateway.mjs'
 
 const version = readFileSync(new URL('./VERSION', import.meta.url), 'utf8').trim()
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
@@ -109,6 +110,7 @@ export function createApp(revision = 'development', options = {}) {
   const mode = options.accessMode ?? 'demo'
   if (!['demo','account'].includes(mode)) throw new Error('GETITALL_ACCESS_MODE must be demo or account.')
   const named = mode === 'account'
+  const admin = createAccessGateway(options.adminAccess ?? {}, named)
   const configuredMinimum = options.minPasswordLength ?? '6'
   const minPasswordLength = Number(configuredMinimum)
   if (named && (!/^\d{1,3}$/.test(configuredMinimum) || minPasswordLength < 6 || minPasswordLength > 128)) {
@@ -149,19 +151,42 @@ export function createApp(revision = 'development', options = {}) {
     const mobile = path.startsWith('/api/v1/mobile/')
     const route = mobile ? path.slice('/api/v1/mobile'.length) : api ? path.slice(7) : path
     const channel = mobile ? 'mobile' : 'web'
-    const cookie = request.headers.cookie?.match(/(?:^|;\s*)getitall_session=([a-f0-9]{64})(?:;|$)/)?.[1]
+    const hosted = Boolean(admin && request.headers.host === admin.host)
+    const cookieName = hosted ? '__Host-getitall_admin' : 'getitall_session'
+    const cookieFlags = 'HttpOnly; SameSite=Strict; Path=/' + (hosted ? '; Secure' : '')
+    const cookie = request.headers.cookie?.match(hosted
+      ? /(?:^|;\s*)__Host-getitall_admin=([a-f0-9]{64})(?:;|$)/
+      : /(?:^|;\s*)getitall_session=([a-f0-9]{64})(?:;|$)/)?.[1]
     const token = mobile ? request.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] : cookie
+    let identity, scope
+    const eligible = candidate => (!mobile || mobileCustomer(candidate)) &&
+      (!hosted || store.accounts.accessActor(identity.email) === candidate)
     const readSession = () => {
-      const current = accessEnabled && token ? authentication.session(token, channel) : undefined
-      return current && (!mobile || mobileCustomer(current.actor_id)) ? current : undefined
+      const current = accessEnabled && token ? authentication.session(token, channel, scope) : undefined
+      return current && eligible(current.actor_id) ? current : undefined
     }
     let session
     const render = (status, title, body) => send(status, htmlType, page(path, session, title, body))
     try {
-      checkOrigin(request)
+      if (hosted) {
+        response.setHeader('Referrer-Policy', 'same-origin')
+        if (api || path === '/health') throw new DomainError(404, 'Endpoint not found.')
+        if (request.method === 'POST' && request.headers.origin !== admin.origin) {
+          throw new DomainError(403, 'Open the admin dashboard directly and retry the action.')
+        }
+        identity = await admin.authenticate(request.headers['cf-access-jwt-assertion'])
+        if (identity.unavailable) throw new DomainError(503, 'Cloudflare Access verification is temporarily unavailable.')
+        if (!identity.email || !store.accounts.accessActor(identity.email)) {
+          throw new DomainError(403, 'This dashboard requires an approved Cloudflare Access account.')
+        }
+        scope = [identity.subject, identity.email]
+        if (path === '/' && ['GET','HEAD'].includes(request.method)) return redirect('/dashboard/admin')
+      } else {
+        checkOrigin(request)
+      }
       const proxied = ['forwarded','x-forwarded-host','x-forwarded-for','x-forwarded-proto']
         .some(header => request.headers[header] !== undefined)
-      if (named && proxied && (!['GET','HEAD'].includes(request.method) ||
+      if (named && !hosted && proxied && (!['GET','HEAD'].includes(request.method) ||
           !/^(?:\/|\/products|\/services|\/style\.css|\/listing\/[a-z0-9-]{1,50})$/.test(path))) {
         throw new DomainError(404, 'Private operations require direct sandbox access.')
       }
@@ -199,18 +224,17 @@ export function createApp(revision = 'development', options = {}) {
         if (signIn) {
           if (!accessEnabled) throw new DomainError(503, 'Sandbox sign-in is disabled. Configure the local access code.')
           const now = Date.now()
-          const bucket = request.socket.remoteAddress
+          const bucket = hosted ? store.accounts.accessActor(identity.email) : request.socket.remoteAddress
           let window = signInAttempts.get(bucket)
           if (!window || now >= window.until) {
             window = { attempts: 0, until: now + 60000 }
             signInAttempts.set(bucket, window)
           }
           if (window.attempts >= 10) throw new DomainError(429, 'Too many attempts. Try again in a minute.')
-          const eligible = candidate => !mobile || mobileCustomer(candidate)
           let profile, next
           try {
             if (named) {
-              const signedIn = await authentication.signIn(fields.login,fields.password,channel,eligible)
+              const signedIn = await authentication.signIn(fields.login,fields.password,channel,eligible,scope)
               next = signedIn.token
             } else {
               if (typeof fields.actor !== 'string' || !hasAccessCode(fields.code, options.accessCode) || !eligible(fields.actor)) {
@@ -218,16 +242,16 @@ export function createApp(revision = 'development', options = {}) {
               }
               next = store.signIn(fields.actor,channel)
             }
-            profile = authentication.session(next,channel)
+            profile = authentication.session(next,channel,scope)
             if (!profile) throw new DomainError(401, 'Sign-in failed.')
           } catch (error) {
             if (error.status === 401) window.attempts += 1
             throw error
           }
-          if (token) authentication.signOut(token,channel)
+          if (token) authentication.signOut(token,channel,scope)
           if (mobile) return json(200, { contract:1,actor:profile.actor_id,name:profile.name,token:next,csrf:profile.csrf })
-          response.setHeader('Set-Cookie', `getitall_session=${next}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`)
-          return api ? json(200, { actor:profile.actor_id,csrf:profile.csrf }) : redirect('/dashboard')
+          response.setHeader('Set-Cookie', `${cookieName}=${next}; ${cookieFlags}; Max-Age=28800`)
+          return api ? json(200, { actor:profile.actor_id,csrf:profile.csrf }) : redirect(hosted ? '/dashboard/admin' : '/dashboard')
         }
 
         session = readSession()
@@ -243,10 +267,10 @@ export function createApp(revision = 'development', options = {}) {
           throw new DomainError(403, 'Action unavailable to mobile customers.')
         }
         if (route === '/sign-out') {
-          authentication.signOut(token, channel)
+          authentication.signOut(token, channel, scope)
           if (mobile) return json(200, { signedOut: true })
-          response.setHeader('Set-Cookie', 'getitall_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
-          return api ? json(200, { signedOut: true }) : redirect('/')
+          response.setHeader('Set-Cookie', `${cookieName}=; ${cookieFlags}; Max-Age=0`)
+          return api ? json(200, { signedOut: true }) : redirect(hosted ? '/sign-in' : '/')
         }
         if (route === '/service-action') {
           const location = store.service.command(actor, fields)
@@ -487,6 +511,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     accessMode:process.env.GETITALL_ACCESS_MODE, sessionKey:process.env.GETITALL_SESSION_KEY,
     minPasswordLength:process.env.GETITALL_PASSWORD_MIN_LENGTH,
     controlSocket:join(runtime,'identity.sock'),
+    adminAccess:{
+      host:process.env.GETITALL_ADMIN_HOST, issuer:process.env.GETITALL_ACCESS_ISSUER,
+      audience:process.env.GETITALL_ACCESS_AUD,
+    },
   })
   app.listen(port,'127.0.0.1')
   process.once('SIGTERM',() => app.close())

@@ -2,15 +2,16 @@ import { request } from 'node:http'
 import { readFileSync } from 'node:fs'
 
 const [action,first,second,...extra] = process.argv.slice(2)
-const arity = { list:0,audit:0,provision:2,reset:1,disable:1,enable:1,revoke:1 }
+const arity = { list:0,audit:0,provision:2,reset:1,disable:1,enable:1,revoke:1,'bind-access':2,'unbind-access':1 }
 const used = process.argv.length - 3
 if (!Object.hasOwn(arity,action) || used !== arity[action] || extra.length) {
-  console.error('Usage: getitall account list|audit|provision ACTOR LOGIN|reset LOGIN|disable LOGIN|enable LOGIN|revoke LOGIN')
+  console.error('Usage: getitall account list|audit|provision ACTOR LOGIN|reset LOGIN|disable LOGIN|enable LOGIN|revoke LOGIN|bind-access LOGIN EMAIL|unbind-access LOGIN')
   process.exit(2)
 }
 const command = { action }
 if (action === 'provision') Object.assign(command,{ actor:first,login:second })
 else if (first) command.login = first
+if (action === 'bind-access') command.email = second
 if (['provision','reset'].includes(action)) command.password = readFileSync(0,'utf8')
 const payload = JSON.stringify(command)
 const remote = request({ socketPath:'/run/getitall/identity.sock',path:'/command',method:'POST',
