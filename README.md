@@ -4,9 +4,9 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
-## Release 0.7 named sandbox access
+## Named sandbox access
 
-[Named access operations](docs/named-access.md) covers enabling individual logins, assigning the existing dashboard accounts, managing passphrases and revoking access. Updating the release preserves the current demo access mode until you switch it.
+[Named access operations](docs/named-access.md) covers enabling individual logins, assigning the existing dashboard accounts, managing passphrases and revoking access. For private development, version 0.7.1 defaults to a six-character minimum and one hidden password prompt. The minimum and optional confirmation can be configured.
 
 ## Phase 5 dashboards and city rollout
 

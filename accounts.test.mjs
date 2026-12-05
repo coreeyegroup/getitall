@@ -53,17 +53,17 @@ async function fixture(t) {
     await Promise.all([...cleanups.values()].map(cleanup => cleanup()))
     await rm(folder,{ recursive:true,force:true })
   })
-  async function start(filename = dbPath, named = true) {
+  async function start(filename = dbPath, named = true, minPasswordLength) {
     const socket = join(folder,'identity-' + randomUUID() + '.sock')
     const options = { dbPath:filename,accessCode:code,...(named ? {
-      accessMode:'account',sessionKey:key,...(unix ? { controlSocket:socket } : {}),
+      accessMode:'account',sessionKey:key,minPasswordLength,...(unix ? { controlSocket:socket } : {}),
     } : {}) }
     const app = createApp('test',options)
     await once(app.listen(0,'127.0.0.1'),'listening')
     let endpoint = { socketPath:socket }
     let controlApp, controlStore
     if (named && !unix) {
-      controlStore = createStore(filename,key)
+      controlStore = createStore(filename,key,Date.now,minPasswordLength)
       controlApp = createAccountControl(controlStore.accounts)
       await once(controlApp.listen(0,'127.0.0.1'),'listening')
       endpoint = { host:'127.0.0.1',port:controlApp.address().port }
@@ -182,4 +182,27 @@ test('named access: entering account mode clears demo sessions and validates ses
   await prior.close()
   const next = await start()
   assert.equal((await call(next.origin,'/api/v1/activity',{ cookie:demoCookie })).status,401)
+})
+
+test('password minimum is configurable and stricter settings preserve existing sign-in',async t => {
+  const { start } = await fixture(t)
+  const len = async service => (await (await call(service.origin,'/api/v1/sign-in')).json()).minPasswordLength
+  let service = await start()
+  assert.equal(await len(service),6)
+  const small = randomBytes(3).toString('hex')
+  const provision = { action:'provision',actor:'operator',login:'local.admin' }
+  assert.equal((await service.manage({ ...provision,password:small.slice(0,5) })).status,400)
+  assert.equal((await service.manage({ ...provision,password:small })).status,200)
+  const account = await signIn(service.origin,'local.admin',small)
+  await service.close()
+
+  service = await start(undefined,true,15)
+  assert.equal(await len(service),15)
+  assert.equal((await signIn(service.origin,'local.admin',small)).actor,'operator')
+  assert.equal((await service.manage({ action:'reset',login:'local.admin',password:small })).status,400)
+  assert.equal((await call(service.origin,'/dashboard/admin',{ cookie:account.cookie })).status,200)
+  assert.equal((await service.manage({ action:'reset',login:'local.admin',password:passphrase() })).status,200)
+  assert.equal((await call(service.origin,'/dashboard/admin',{ cookie:account.cookie })).status,401)
+  assert.throws(() => createApp('test',{ accessMode:'account',sessionKey:randomBytes(32).toString('hex'),minPasswordLength:5 }),
+    /whole number from 6 to 128/)
 })

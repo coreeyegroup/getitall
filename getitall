@@ -10,16 +10,23 @@ case "${1:-}" in
     case "${1:-}" in
       provision|reset)
         set +x
-        if [[ "$1" == provision ]]; then [[ $# == 3 ]] || exit 2
-        else [[ $# == 2 ]] || exit 2
+        confirm=false
+        if [[ "${!#}" == --confirm ]]; then
+          confirm=true
+          set -- "${@:1:$#-1}"
         fi
+        expected=2
+        [[ "$1" != provision ]] || expected=3
+        [[ $# == "$expected" ]] || { echo 'Use provision ACTOR LOGIN or reset LOGIN, optionally followed by --confirm.' >&2; exit 2; }
         sudo -v
-        IFS= read -rsp 'Passphrase: ' passphrase </dev/tty
+        IFS= read -rsp 'Password: ' password </dev/tty
         printf '\n' >&2
-        IFS= read -rsp 'Confirm passphrase: ' confirmation </dev/tty
-        printf '\n' >&2
-        [[ "$passphrase" == "$confirmation" ]] || { echo 'Passphrases differ.' >&2; exit 1; }
-        printf '%s' "$passphrase" | sudo "$account_bin" "$@"
+        if $confirm; then
+          IFS= read -rsp 'Confirm password: ' confirmation </dev/tty
+          printf '\n' >&2
+          [[ "$password" == "$confirmation" ]] || { echo 'Passwords differ.' >&2; exit 1; }
+        fi
+        printf '%s' "$password" | sudo "$account_bin" "$@"
         ;;
       list|audit|disable|enable|revoke) sudo "$account_bin" "$@" ;;
       *) printf 'Usage: bash ./getitall account list|audit|provision ACTOR LOGIN|reset LOGIN|disable LOGIN|enable LOGIN|revoke LOGIN\n' >&2; exit 2 ;;

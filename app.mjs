@@ -109,12 +109,17 @@ export function createApp(revision = 'development', options = {}) {
   const mode = options.accessMode ?? 'demo'
   if (!['demo','account'].includes(mode)) throw new Error('GETITALL_ACCESS_MODE must be demo or account.')
   const named = mode === 'account'
+  const configuredMinimum = options.minPasswordLength ?? '6'
+  const minPasswordLength = Number(configuredMinimum)
+  if (named && (!/^\d{1,3}$/.test(configuredMinimum) || minPasswordLength < 6 || minPasswordLength > 128)) {
+    throw new Error('GETITALL_PASSWORD_MIN_LENGTH must be a whole number from 6 to 128.')
+  }
   if (named && (!/^[a-f0-9]{64}$/.test(options.sessionKey ?? '') || options.sessionKey === options.accessCode)) {
     throw new Error('Named-account mode requires an independent 64-character hex GETITALL_SESSION_KEY.')
   }
   const demo = typeof options.accessCode === 'string' && options.accessCode.length >= 24
   const accessEnabled = named || demo
-  const store = createStore(options.dbPath ?? ':memory:', named ? options.sessionKey : demo ? options.accessCode : randomUUID(), options.now)
+  const store = createStore(options.dbPath ?? ':memory:', named ? options.sessionKey : demo ? options.accessCode : randomUUID(), options.now, minPasswordLength)
   store.accounts.setMode(mode)
   const authentication = named ? store.accounts : store
   const signInAttempts = new Map()
@@ -332,10 +337,10 @@ export function createApp(revision = 'development', options = {}) {
       if (route === '/sign-in') {
         const enabled = accessEnabled
         if (named) {
-          if (api) return json(200,{ enabled:true,accessMode:'account',actors:[],...(mobile ? { contract:1 } : {}) })
+          if (api) return json(200,{ enabled:true,accessMode:'account',minPasswordLength,actors:[],...(mobile ? { contract:1 } : {}) })
           return render(200,'Sign in',form('/sign-in',null,
             '<label>Login name<input name="login" required autocomplete="username"></label>' +
-            '<label>Passphrase<input name="password" type="password" required autocomplete="current-password"></label>',
+            '<label>Password<input name="password" type="password" required autocomplete="current-password"></label>',
           'Sign in'))
         }
         if (api) return json(200, { enabled, ...(mobile ? { contract: 1 } : {}),
@@ -480,6 +485,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const app = createApp(revision, {
     dbPath:join(directory,'sandbox.sqlite'), accessCode:process.env.GETITALL_ACCESS_CODE,
     accessMode:process.env.GETITALL_ACCESS_MODE, sessionKey:process.env.GETITALL_SESSION_KEY,
+    minPasswordLength:process.env.GETITALL_PASSWORD_MIN_LENGTH,
     controlSocket:join(runtime,'identity.sock'),
   })
   app.listen(port,'127.0.0.1')

@@ -22,7 +22,7 @@ export class DomainError extends Error {
 }
 const fail = (status, message) => { throw new DomainError(status, message) }
 
-export function createStore(path, sessionKey, now = Date.now) {
+export function createStore(path, sessionKey, now = Date.now, minPasswordLength = 6) {
   const hash = value => createHmac('sha256', sessionKey).update(value).digest('hex')
   const db = new DatabaseSync(path)
   const { get, all, run } = {
@@ -156,7 +156,7 @@ export function createStore(path, sessionKey, now = Date.now) {
   return {
     db,
     rollout,
-    accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now }),
+    accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength }),
     dashboard: createDashboards({ get, all, rollout, fail }),
     product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
     service: createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),

@@ -8,14 +8,14 @@ const lifetime = 8 * 3600000
 const accountLock = 15 * 60000
 const secret = () => randomBytes(32).toString('hex')
 
-function normalizePassword(value) {
+function normalizePassword(value, minimum = 1) {
   if (typeof value !== 'string' || value.length > 256) return null
   const v = value.normalize('NFC')
   const length = [...v].length
-  return length >= 15 && length <= 128 && !/[\0\r\n]/.test(v) ? v : null
+  return length >= minimum && length <= 128 && !/[\0\r\n]/.test(v) ? v : null
 }
 
-export function createAccounts({ get, all, run, transaction, key, fail, now }) {
+export function createAccounts({ get, all, run, transaction, key, fail, now, minPasswordLength }) {
   let verifying = 0
   const placeholderSalt = secret()
   const digest = (token, channel) => createHmac('sha256', key).update('account:' + channel + ':' + token).digest('hex')
@@ -95,8 +95,8 @@ export function createAccounts({ get, all, run, transaction, key, fail, now }) {
     if (!loginPattern.test(name)) fail(400, 'Use a login name with 3–48 letters, digits, dots, hyphens or underscores.')
     let salt, verifier
     if (action === 'provision' || action === 'reset') {
-      const value = normalizePassword(password)
-      if (!value) fail(400, 'Choose a 15–128 character passphrase.')
+      const value = normalizePassword(password,minPasswordLength)
+      if (!value) fail(400, `Choose a password of ${minPasswordLength}–128 characters.`)
       salt = secret()
       verifier = (await derive(value,Buffer.from(salt,'hex'),32,scryptOptions)).toString('hex')
     }
