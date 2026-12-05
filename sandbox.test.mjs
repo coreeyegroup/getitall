@@ -185,7 +185,7 @@ test('snapshot and restore to a separate database preserve an in-flight order an
   const restored = join(directory, 'restored.sqlite')
   for (const [mode, from, to] of [['snapshot', dbPath, snapshot], ['restore', snapshot, restored]]) {
     const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', mode, from, to], { encoding: 'utf8' }))
-    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, managed_cities: 1 })
+    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, payments: 1, migrations: 9, managed_cities: 1 })
   }
   const duplicate = spawnSync(process.execPath, ['backup.mjs', 'restore', snapshot, restored], { encoding: 'utf8' })
   assert.equal(duplicate.status, 1)

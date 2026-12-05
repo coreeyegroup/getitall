@@ -21,7 +21,8 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
   - **Governance (DEC-1).** `AGENTS.md`, `CLAUDE.md`, this changelog, `docs/DECISIONS.md`, `docs/GAP_REGISTER.md`,
     `docs/ARCHITECTURE.md`, PR template, `ops/release-check.mjs` in CI. `ops/package.sh` ships every runtime module.
 - Migrations 007–009. Tests: 38 (the 28 existing ones still pass; 10 new in `commerce.test.mjs` and `release-check.test.mjs`).
-- Verified: full suite on Node 24.22.3; forward to 0.9.0, rollback to 0.8.0 with writes, forward again on one database.
+- Backup receipts also count payments and the last applied migration.
+- Verified: full suite on Node 24.22.3 (three consecutive green runs); forward to 0.9.0, rollback to 0.8.0 with writes, forward again on one database.
 - Not verified: the Ubuntu install itself (run the update commands in `AGENTS.md` §5); browser rendering of the new
   forms on a phone; screen reader pass.
 - Owner decisions still open: O-1 … O-7 in `docs/GAP_REGISTER.md`.
