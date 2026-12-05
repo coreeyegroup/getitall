@@ -18,7 +18,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | G-09 | Schema applied by table-existence checks; no record of which file ran. | **closed** (0.9.0) | `migrate.mjs` ledger with SHA-256. `commerce.test.mjs` › migration ledger. |
 | G-10 | No engineering rulebook, decision or gap register, release check. | **closed** (0.9.0) | `AGENTS.md`, `docs/DECISIONS.md`, this file, `ops/release-check.mjs` in CI. |
 | G-11 | Packaging listed every file by hand; a new module could ship missing. | **closed** (0.9.0) | `ops/package.sh` ships every non-test root module and every migration, and syntax-checks each. |
-| G-12 | Search, product attributes and filters beyond category. | open | Stage 2/3. SQLite FTS5 first. |
+| G-12 | Search, product attributes and filters beyond category. | **partly closed** (0.10.0) | Word search over name, description, brand and category (DEC-13), `marketplace.test.mjs` › search. Next: attributes and filters; FTS5 when the trigger in DEC-13 fires. |
 | G-13 | Inventory is one number per listing (no locations or reservations ledger). | open | Stage 3, with multi-location fulfilment. |
 
 ## Stages
@@ -26,7 +26,8 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | Stage | Scope | State |
 |---|---|---|
 | 1 · Commerce foundation (0.9.0) | Migration ledger; catalogue (categories, products, SKUs, offers); configurable commission; payment aggregate and separated statuses; COREI-style governance and release check. | **delivered** |
-| 2 · Fulfilment and availability | Shipment/fulfilment records own product progress; service availability table and visit records own service progress (G-03, G-04); search (G-12). | next |
+| 2a · Suppliers, search, settings (0.10.0) | Supplier role and authorised multi-distributor offers (DEC-10, DEC-11); search (G-12 partly); admin settings screen (DEC-12). | **delivered** |
+| 2b · Fulfilment and availability (0.11.0) | Shipment/fulfilment records own product progress; service availability table and visit records own service progress (G-03, G-04). | next |
 | 3 · Partners, tax and invoices | Seller and professional onboarding (G-06); GST, invoices and credit notes (G-05); inventory locations (G-13). | planned |
 | 4 · Real money | Payment provider adapter and split settlement (G-07); payout files; reconciliation against provider reports. | planned, needs O-2 |
 
@@ -35,6 +36,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | ID | Question | Default used now |
 |---|---|---|
 | O-1 | Mixed product and service cart? Multi-seller cart? | Separate checkouts, one seller per cart (DEC-9). |
+| O-8 | Supplier vs distributor model. | **Decided 5 Dec 2026** with the blueprint: DEC-10, DEC-11. |
 | O-2 | Payment aggregator with split settlement (Razorpay Route, Cashfree Easy Split, PayU, other)? | Simulator; provider-neutral model (DEC-8). |
 | O-3 | Which legal entity issues invoices (marketplace or seller), and for services? | None issued yet (G-05). |
 | O-4 | How service professionals are classified (employee, contractor, partner business). | Partner organisation per provider, as in 0.8.0. |
@@ -47,3 +49,4 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | ID | Release | Work |
 |---|---|---|
 | MW-1 | 0.9.0 | Stage 1 commerce foundation and COREI-style governance (G-01, G-02, G-03 partly, G-09, G-10, G-11). |
+| MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |

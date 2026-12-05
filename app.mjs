@@ -15,6 +15,7 @@ import { productPages } from './product-pages.mjs'
 import { servicePages } from './service-pages.mjs'
 import { dashboardPages, dashboardTitles } from './dashboard-pages.mjs'
 import { commissionPages } from './commission-pages.mjs'
+import { settingsPages } from './settings-pages.mjs'
 import { createAccountControl } from './account-control.mjs'
 import { createAccessGateway } from './access-gateway.mjs'
 
@@ -107,6 +108,7 @@ const productView = productPages({ escape, form, money, date })
 const serviceView = servicePages({ escape, form, money, date })
 const dashboardView = dashboardPages({ escape, form, money, date })
 const commissionView = commissionPages({ escape, form, date })
+const settingsView = settingsPages({ escape, form, money, date })
 const words = key => String(key ?? '').replaceAll('_', ' ')
 // Order or booking, fulfilment or visit, and payment are separate answers (DEC-6).
 function statusPanel(status, payments, currency) {
@@ -147,6 +149,15 @@ export function createApp(revision = 'development', options = {}) {
   const mobileCustomer = actor => {
     const roles = store.roles(actor)
     return roles.length === 1 && roles[0] === 'customer'
+  }
+  // Screens that are not tied to a city dashboard: supplier workspace, platform settings, commission rules.
+  const roleLinks = actor => {
+    const links = [
+      ...(store.suppliers.organisations(actor).length ? [['/supplier', 'Supplier workspace']] : []),
+      ...(store.settings.isAdmin(actor) ? [['/settings', 'Platform settings']] : []),
+      ...(store.roles(actor).includes('finance') ? [['/commission', 'Commission rules']] : []),
+    ]
+    return links.length ? `<div class="links">${links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</div>` : ''
   }
   const app = createServer(async (request, response) => {
     const requestId = randomUUID()
@@ -234,7 +245,8 @@ export function createApp(revision = 'development', options = {}) {
 
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
-        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action', '/commission-action'].includes(route)
+        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action', '/commission-action',
+          '/settings-action', '/supplier-action'].includes(route)
         if (!allowed) {
           response.setHeader('Allow', 'GET, HEAD')
           throw new DomainError(405, 'Method not allowed.')
@@ -299,6 +311,10 @@ export function createApp(revision = 'development', options = {}) {
           const location = store.commission.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
         }
+        if (route === '/settings-action' || route === '/supplier-action') {
+          const location = (route === '/settings-action' ? store.settings : store.suppliers).command(actor, fields)
+          return api ? json(200, { location }) : redirect(location)
+        }
         if (route === '/product-action') {
           const location = store.product.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
@@ -335,15 +351,19 @@ export function createApp(revision = 'development', options = {}) {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
         const choices = store.dashboard.choices(actor)
         if (!dashboard) {
-          if (api) return json(200, { choices })
-          if (choices.length === 1) return redirect('/dashboard/' + choices[0])
-          return render(200, 'Choose dashboard', choices.length ? dashboardView.chooser(choices) :
-            '<p>This account has no dashboard scope.</p>' + form('/sign-out',session,'','Sign out'))
+          if (api) return json(200, { choices, supplier: store.suppliers.organisations(actor).length > 0, settings: store.settings.isAdmin(actor) })
+          const links = roleLinks(actor)
+          const supplier = store.suppliers.organisations(actor).length > 0
+          const settings = store.settings.isAdmin(actor)
+          if (choices.length === 1 && !supplier && !settings) return redirect('/dashboard/' + choices[0])
+          if (!choices.length && supplier && !settings) return redirect('/supplier')
+          return render(200, 'Choose dashboard', (choices.length ? dashboardView.chooser(choices) : links ? '' :
+            '<p>This account has no dashboard scope.</p>') + links + form('/sign-out',session,'','Sign out'))
         }
         store.product.expire()
         store.service.expire()
         const record = store.dashboard.read(actor,dashboard,url.searchParams.get('city') ?? '')
-        return api ? json(200,record) : render(200,dashboardTitles[dashboard],dashboardView.render(session,record,choices))
+        return api ? json(200,record) : render(200,dashboardTitles[dashboard],roleLinks(actor) + dashboardView.render(session,record,choices))
       }
       if (route === '/commission') {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
@@ -352,6 +372,16 @@ export function createApp(revision = 'development', options = {}) {
         const choices = { organizations: store.organizations(),
           categories: ['product', 'service'].flatMap(kind => store.catalogue.categories(kind).map(item => ({ ...item, kind }))) }
         return render(200, 'Commission rules', commissionView.render(session, record, choices))
+      }
+      if (route === '/settings') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        const record = store.settings.view(actor)
+        return api ? json(200, record) : render(200, 'Platform settings', settingsView.settings(session, record))
+      }
+      if (route === '/supplier') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        const record = store.suppliers.workspace(actor)
+        return api ? json(200, record) : render(200, 'Supplier workspace', settingsView.supplier(session, record))
       }
       if (api && route === '/categories') {
         return json(200, { product: store.catalogue.categories('product'), service: store.catalogue.categories('service') })
@@ -422,8 +452,9 @@ export function createApp(revision = 'development', options = {}) {
         const categories = store.catalogue.categories(kind)
         const category = url.searchParams.get('category') ?? ''
         if (category && !categories.some(item => item.id === category)) throw new DomainError(404, 'Category not found.')
-        const rows = store.catalog(city, kind, category)
-        if (api) return json(200, { city: selected, listings: rows, ...(mobile ? { cities } : { categories }) })
+        const query = (url.searchParams.get('q') ?? '').slice(0, 200)
+        const rows = store.catalog(city, kind, category, query)
+        if (api) return json(200, { city: selected, listings: rows, ...(mobile ? { cities } : { categories, q: query }) })
         const options = cities.map(item => `<option value="${item.id}"${city === item.id ? ' selected' : ''}>${escape(item.name)}</option>`).join('')
         const categoryOptions = [['', 'All categories'], ...categories.map(item => [item.id, '\u2003'.repeat(item.depth) + item.name])]
           .map(([id, name]) => `<option value="${escape(id)}"${category === id ? ' selected' : ''}>${escape(name)}</option>`).join('')
@@ -434,15 +465,18 @@ export function createApp(revision = 'development', options = {}) {
           · ${item.available ? (kind === 'product' ? 'In stock' : 'Available') : 'Unavailable'}</p></li>`).join('')
         return render(200, kind === 'product' ? 'Browse products' : 'Browse services',
           `<form method="get" action="${path}"><label>City<select name="city">${options}</select></label>
-          <label>Category<select name="category">${categoryOptions}</select></label><button>Show listings</button></form>
-          ${cards ? '<ul class="cards">' + cards + '</ul>' : '<p>No listings available in this city.</p>'}`)
+          <label>Category<select name="category">${categoryOptions}</select></label>
+          <label>Search<input name="q" type="search" maxlength="200" value="${escape(query)}" placeholder="Name, brand or category"></label>
+          <button>Show listings</button></form>
+          ${cards ? '<ul class="cards">' + cards + '</ul>' : `<p>${query ? 'Nothing matches your search in this city.' : 'No listings available in this city.'}</p>`}`)
       }
       if (offerId) {
         store.product.expire()
         store.service.expire()
         const item = store.listing(offerId)
         if (!item) throw new DomainError(404, 'Listing unavailable.')
-        if (api) return json(200, mobile ? { ...item, servicePilot: Boolean(store.service.slot(item.id)) } : item)
+        const others = item.kind === 'product' ? store.alsoSoldBy(item.id) : []
+        if (api) return json(200, mobile ? { ...item, servicePilot: Boolean(store.service.slot(item.id)) } : { ...item, alsoSoldBy: others })
         const details = `<p class="intro">${escape(item.description)}</p><dl><dt>Partner</dt><dd>${escape(item.partner)}</dd>
           <dt>Coverage</dt><dd>${escape(item.zone)}</dd><dt>Total</dt><dd>${money(item.price, item.currency)}</dd>
           ${item.category_id ? `<dt>Category</dt><dd>${escape(store.catalogue.categories(item.kind).find(entry => entry.id === item.category_id)?.path ?? '')}</dd>` : ''}
@@ -455,7 +489,9 @@ export function createApp(revision = 'development', options = {}) {
           `<label>Confirm your zone<select name="zone" required><option value="">Choose a zone</option><option>${escape(item.zone)}</option></select></label>`,
           'Book with simulated payment',
           { listing: item.id, expectedPrice: item.price, key: randomUUID() })
-        return render(200, item.name, details + variantLinks + (!item.available ? '<p>Currently unavailable.</p>'
+        const alsoSold = others.length ? `<section><h2>Also sold by</h2><ul>${others.map(entry => `<li><a href="/listing/${escape(entry.id)}">${escape(entry.partner)}</a>
+          · ${money(entry.price, entry.currency)} · ${entry.available ? 'In stock' : 'Out of stock'}</li>`).join('')}</ul></section>` : ''
+        return render(200, item.name, details + variantLinks + alsoSold + (!item.available ? '<p>Currently unavailable.</p>'
           : session ? checkout : '<p><a href="/sign-in">Sign in to continue</a></p>'))
       }
       if (details || route === '/activity' || route === '/workspace') {
@@ -498,7 +534,7 @@ export function createApp(revision = 'development', options = {}) {
           seller: 'Seller fulfillment', provider: 'Service jobs' }
         const title = route === '/activity' ? 'Activity' : roles.length === 1 ? workspaceTitles[roles[0]] : 'Workspace'
         return render(200, title, '<div class="links"><a href="/product-desk">Product workspace</a><a href="/cart">Product cart</a><a href="/service-desk">Service workspace</a>' +
-          (roles.includes('finance') ? '<a href="/commission">Commission rules</a>' : '') + '</div>' +
+          '</div>' + roleLinks(actor) +
           transactionList(rows) +
           (cityControls ? '<section><h2>City intake</h2>' + cityControls + '</section>' : '') +
           (history ? '<section><h2>City history</h2><ol>' + history + '</ol></section>' : '') +

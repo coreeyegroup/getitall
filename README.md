@@ -6,6 +6,13 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Stage 2a suppliers, search and settings (0.10.0)
+
+Suppliers (brands, wholesalers) own products and SKUs and authorise which distributors may sell them; several
+distributors can offer the same SKU in a city at their own price. Customers can search products and services by name,
+brand or category. Platform admins manage people, roles, organisations and categories at `/settings`. Blueprint:
+`docs/BLUEPRINT.md`; decisions DEC-10 to DEC-13.
+
 ## Stage 1 commerce foundation (0.9.0)
 
 | Capability | Where |

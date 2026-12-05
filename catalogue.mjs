@@ -5,8 +5,9 @@
  *   selling a lamp in two colours had to publish two unrelated products, and customers could not browse by category.
  * Purpose: give every sellable item a place in a category tree and a SKU under a product master, while the existing
  *   listing row keeps price, stock and visibility so carts, holds and older releases work unchanged (DEC-4, DEC-7).
- * Responsibilities: category tree reads; resolve a listing's category; seller commands create_product and
- *   add_variant; link listings created by list_product or by an older release (backfill).
+ * Responsibilities: category tree reads; resolve a listing's category; seller commands create_product,
+ *   add_variant and offer_sku (a distributor offering an authorised supplier's SKU, DEC-11); search words; link
+ *   listings created by list_product or by an older release (backfill).
  * Must never: open its own transaction for commands (product-pilot.mjs wraps them with idempotency); let a seller
  *   act outside an approved city and organization scope; change a listing's price or stock (product-pilot owns that).
  * Dependencies: store-provided get/all/run/has/fail/now. Consumers: store.mjs, product-pilot.mjs, commission.mjs, app.mjs.
@@ -14,6 +15,11 @@
  */
 import { randomUUID } from 'node:crypto'
 
+// Every city offer of a SKU: the owner's own offers (sku_offer, as 0.9.0 writes them) and authorised distributors'
+// offers of another organisation's product (distributor_offer, DEC-11). If a release older than 0.10.0 ran after a
+// rollback and gave a distributor listing its own default SKU, the distributor offer wins.
+export const OFFERS = `(SELECT listing_id, sku_id, city_id FROM distributor_offer UNION ALL
+  SELECT s.listing_id, s.sku_id, s.city_id FROM sku_offer s WHERE NOT EXISTS (SELECT 1 FROM distributor_offer d WHERE d.listing_id=s.listing_id))`
 const optionText = /^[\p{L}\p{N} ._/&+-]{1,40}$/u
 const skuCode = /^[A-Z0-9._-]{1,64}$/
 
@@ -75,7 +81,7 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
 
   function categoryOfListing(listingId) {
     return get(`SELECT coalesce(
-      (SELECT p.category_id FROM sku_offer o JOIN sku k ON k.id=o.sku_id JOIN catalogue_product p ON p.id=k.product_id WHERE o.listing_id=?1),
+      (SELECT p.category_id FROM ${OFFERS} o JOIN sku k ON k.id=o.sku_id JOIN catalogue_product p ON p.id=k.product_id WHERE o.listing_id=?1),
       (SELECT c.category_id FROM service_slot s JOIN service_category c ON c.subject='package' AND c.subject_id=s.package_id WHERE s.listing_id=?1),
       (SELECT c.category_id FROM service_category c WHERE c.subject='listing' AND c.subject_id=?1)) AS id`, listingId)?.id ?? null
   }
@@ -111,7 +117,7 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
   // list_product (one listing, no variants) becomes a product with one default SKU.
   function attachSingleListing(listingId, categoryId) {
     const listing = get("SELECT * FROM listing WHERE id=? AND kind='product'", listingId)
-    if (!listing || get('SELECT 1 FROM sku_offer WHERE listing_id=?', listingId)) return
+    if (!listing || get(`SELECT 1 FROM ${OFFERS} o WHERE o.listing_id=?`, listingId)) return
     const product = insertProduct(listing.org_id, categoryId, listing.name, listing.description)
     const code = listingId.toUpperCase().replace(/[^A-Z0-9._-]/g, '-').slice(0, 64)
     offer(listingId, insertSku(product, code, '{}'), listing.city_id)
@@ -121,7 +127,11 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
   const seededServices = { cleaning: 'cleaning', setup: 'appliances', 'pilot-cleaning': 'cleaning' }
   function backfill() {
     let linked = 0
-    for (const row of all("SELECT id FROM listing l WHERE kind='product' AND NOT EXISTS (SELECT 1 FROM sku_offer o WHERE o.listing_id=l.id)")) {
+    // A release older than 0.10.0 does not know distributor_offer, so after a rollback its backfill gives such a
+    // listing a default product of the distributor's own. Archive those duplicates; the distributor offer stays.
+    run(`UPDATE catalogue_product SET status='archived' WHERE status='active' AND id IN (SELECT k.product_id FROM sku k
+      JOIN sku_offer s ON s.sku_id=k.id JOIN distributor_offer d ON d.listing_id=s.listing_id)`)
+    for (const row of all(`SELECT id FROM listing l WHERE kind='product' AND NOT EXISTS (SELECT 1 FROM ${OFFERS} o WHERE o.listing_id=l.id)`)) {
       attachSingleListing(row.id, seededProducts[row.id] ?? 'general-products')
       linked += 1
     }
@@ -137,10 +147,35 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
     return linked
   }
 
+  // Supplier products the distributor (org) may offer: its own, or an active supplier authorisation (DEC-11).
+  const mayOffer = (org, productOrg) => productOrg === org || Boolean(get(
+    "SELECT 1 FROM supplier_authorisation WHERE supplier_org=? AND distributor_org=? AND state='active'", productOrg, org))
+
+  // offer_sku: a distributor offers an existing SKU in its city at its own price and stock. One offer per distributor.
+  function offerSku(actor, { city, org, ...fields }) {
+    const found = get(`SELECT k.*, p.org_id, p.name, p.description, p.status FROM sku k JOIN catalogue_product p ON p.id=k.product_id
+      WHERE k.id=?`, fields.sku ?? '')
+    if (!found || found.status !== 'active') fail(404, 'SKU not found.')
+    if (!mayOffer(org, found.org_id)) fail(403, 'The supplier has not authorised your organisation to offer this product.')
+    if (get(`SELECT 1 FROM ${OFFERS} o JOIN listing l ON l.id=o.listing_id WHERE o.sku_id=? AND o.city_id=? AND l.org_id=?`,
+      found.id, city, org)) fail(409, 'You already offer this SKU in this city. Change its price or stock instead.')
+    const label = optionLabel(found.options)
+    const listingId = randomUUID()
+    run("INSERT INTO listing VALUES (?,'product',?,?,?,?,?,?,1,NULL,NULL)", listingId, city, org,
+      (label ? `${found.name} · ${label}` : found.name).slice(0, 120), found.description,
+      integer(fields.price, 1, 100000000), integer(fields.units, 0, 10000))
+    if (found.org_id === org) offer(listingId, found.id, city)
+    else run('INSERT INTO distributor_offer VALUES (?,?,?,?)', listingId, found.id, city, org)
+    run('INSERT INTO product_event(order_id,city_id,actor_id,action,detail) VALUES (NULL,?,?,?,?)', city, actor, 'sku_offered',
+      JSON.stringify({ sku: found.id, listing: listingId, supplier: found.org_id }))
+    return listingId
+  }
+
   // Seller commands, run inside product-pilot's idempotent command transaction.
   function command(actor, action, fields) {
     const { city, org } = fields
     sellerScope(actor, city, org)
+    if (action === 'offer_sku') return offerSku(actor, fields)
     if (action === 'create_product') {
       const id = insertProduct(org, requireCategory(fields.category, 'product'), text(fields.name, 80), text(fields.note, 200),
         (fields.brand ?? '').trim().slice(0, 60))
@@ -170,16 +205,41 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
     ORDER BY p.name`, actor).map(product => ({
     ...product,
     skus: all(`SELECT k.id, k.code, k.options, o.listing_id, o.city_id, l.price, l.units, l.published, c.currency FROM sku k
-      JOIN sku_offer o ON o.sku_id=k.id JOIN listing l ON l.id=o.listing_id JOIN city c ON c.id=o.city_id
+      JOIN ${OFFERS} o ON o.sku_id=k.id JOIN listing l ON l.id=o.listing_id JOIN city c ON c.id=o.city_id
       WHERE k.product_id=? AND EXISTS (SELECT 1 FROM grant_scope g WHERE g.actor_id=? AND g.role='seller'
         AND g.city_id=o.city_id AND g.org_id=?) ORDER BY k.code, o.city_id`, product.id, actor, product.org_id),
   }))
 
-  // Sibling SKUs of a listing in the same city, for a variant picker.
+  // Sibling SKUs of a listing in the same city from the same distributor, for a variant picker.
   const variants = listingId => all(`SELECT o2.listing_id, k2.code, k2.options, l.price, l.units, l.published
-    FROM sku_offer o JOIN sku k ON k.id=o.sku_id JOIN sku k2 ON k2.product_id=k.product_id
-    JOIN sku_offer o2 ON o2.sku_id=k2.id AND o2.city_id=o.city_id JOIN listing l ON l.id=o2.listing_id
+    FROM ${OFFERS} o JOIN listing self ON self.id=o.listing_id JOIN sku k ON k.id=o.sku_id JOIN sku k2 ON k2.product_id=k.product_id
+    JOIN ${OFFERS} o2 ON o2.sku_id=k2.id AND o2.city_id=o.city_id JOIN listing l ON l.id=o2.listing_id AND l.org_id=self.org_id
     WHERE o.listing_id=? ORDER BY k2.code`, listingId).map(row => ({ ...row, label: optionLabel(row.options) || row.code }))
 
-  return { categories, category, lineage, descendants, categoryOfListing, attachSingleListing, backfill, command, sellerProducts, variants, requireCategory }
+  // Other distributors' offers of the same SKU in the same city (listing ids; the caller applies visibility rules).
+  const otherOffers = listingId => all(`SELECT o2.listing_id FROM ${OFFERS} o JOIN listing self ON self.id=o.listing_id
+    JOIN ${OFFERS} o2 ON o2.sku_id=o.sku_id AND o2.city_id=o.city_id JOIN listing l ON l.id=o2.listing_id
+    WHERE o.listing_id=? AND l.org_id<>self.org_id`, listingId).map(row => row.listing_id)
+
+  // SKUs a seller scope may still offer: authorised suppliers' active products not yet offered by that distributor in that city.
+  const offerable = actor => all(`SELECT g.city_id, g.org_id, k.id AS sku_id, k.code, k.options, p.name, p.brand,
+    s.name AS supplier FROM grant_scope g
+    JOIN seller_review r ON r.city_id=g.city_id AND r.org_id=g.org_id AND r.state='approved'
+    JOIN supplier_authorisation a ON a.distributor_org=g.org_id AND a.state='active'
+    JOIN catalogue_product p ON p.org_id=a.supplier_org AND p.status='active' JOIN sku k ON k.product_id=p.id
+    JOIN organization s ON s.id=p.org_id
+    WHERE g.actor_id=? AND g.role='seller' AND NOT EXISTS (SELECT 1 FROM ${OFFERS} o JOIN listing l ON l.id=o.listing_id
+      WHERE o.sku_id=k.id AND o.city_id=g.city_id AND l.org_id=g.org_id)
+    ORDER BY g.city_id, g.org_id, p.name, k.code`, actor).map(row => ({ ...row, label: optionLabel(row.options) || row.code }))
+
+  // Words a customer may search for: brand and category path (name and description live on the listing).
+  function searchText(listingId) {
+    const brand = get(`SELECT p.brand FROM ${OFFERS} o JOIN sku k ON k.id=o.sku_id JOIN catalogue_product p ON p.id=k.product_id
+      WHERE o.listing_id=?`, listingId)?.brand ?? ''
+    const names = lineage(categoryOfListing(listingId)).map(id => category(id)?.name ?? '')
+    return [brand, ...names].join(' ')
+  }
+
+  return { categories, category, lineage, descendants, categoryOfListing, attachSingleListing, backfill, command, sellerProducts,
+    variants, otherOffers, offerable, searchText, requireCategory, insertProduct, insertSku, text }
 }

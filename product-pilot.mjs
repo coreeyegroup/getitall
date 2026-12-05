@@ -355,7 +355,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
 
   function perform(actor, fields) {
     const { action } = fields
-    if (action === 'create_product' || action === 'add_variant') {
+    if (['create_product', 'add_variant', 'offer_sku'].includes(action)) {
       catalogue.command(actor, action, fields)
       return '/product-desk'
     }
@@ -410,7 +410,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
           AND (g.role IN ('operator','finance') OR (g.role='seller' AND g.org_id=o.org_id)
             OR (g.role='customer' AND o.customer_id=?)))
         ORDER BY o.rowid DESC LIMIT 100`, actor, actor)
-      return { reviews, inventory, orders, products: catalogue.sellerProducts(actor), categories: catalogue.categories('product') }
+      return { reviews, inventory, orders, products: catalogue.sellerProducts(actor), offerable: catalogue.offerable(actor),
+        categories: catalogue.categories('product') }
     },
     details(actor, id) {
       const order = readOrder(actor, id)
