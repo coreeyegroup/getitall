@@ -1,11 +1,22 @@
+/**
+ * product-pilot.mjs · Product orders: seller review, listings and stock, cart, held checkout, payment simulation, shipments, returns, settlement.
+ *
+ * Purpose: Own product_* tables and product listing price/stock; call catalogue, commission and payments inside each idempotent command transaction.
+ * Must never: write payment state directly (payments.mjs owns it), change a committed line's commission, or release a payout without a second finance actor.
+ * Dependencies: catalogue.mjs, commission.mjs, payments.mjs, lifecycle.mjs. Consumers: store.mjs, app.mjs.
+ */
 import { createHash, randomUUID } from 'node:crypto'
+import { feeFor } from './commission.mjs'
+import { productOrderStatus } from './lifecycle.mjs'
 
 const holdDuration = 10 * 60 * 1000
-const feeFor = (price, quantity) => Math.floor(price / 10) * quantity
 const cartKey = rows => createHash('sha256').update(JSON.stringify(rows.map(row => [row.id, row.quantity, row.price]))).digest('hex')
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
-export function createProductPilot({ get, all, run, transaction, has, fail, now, intake }) {
+export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments }) {
+  // Fee for units of a committed line, at the rate fixed when the cart was reserved (DEC-5).
+  const lineFee = (line, quantity) => feeFor(line.price, quantity, commission.rateOf('product_line', line.id))
+  const pay = (order, to, options) => payments.transition('product_order', order.id, to, options)
   const event = (actor, city, order, action, detail = '') => run(
     'INSERT INTO product_event(order_id,city_id,actor_id,action,detail) VALUES (?,?,?,?,?)', order, city, actor, action, detail)
   const audit = (actor, order, action, detail) => event(actor, order.city_id, order.id, action, detail)
@@ -41,6 +52,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       for (const order of all("SELECT * FROM product_order WHERE state='held' AND hold_until<=? ORDER BY hold_until LIMIT 100", now())) {
         releaseStock(order)
         run("UPDATE product_order SET state='expired' WHERE id=?", order.id)
+        pay(order, 'voided', { source: 'sweep' })
         audit(null, order, 'hold_expired', 'Inventory released')
       }
     })
@@ -88,8 +100,10 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     if (review.state !== 'approved') fail(403, 'Seller review must be approved before managing listings.')
     if (action === 'list_product') {
       const id = randomUUID()
+      const categoryId = fields.category ? catalogue.requireCategory(fields.category, 'product') : 'general-products'
       run("INSERT INTO listing VALUES (?,'product',?,?,?,?,?,?,1,NULL,NULL)", id, city, org,
         checkedText(fields.name, 80), checkedText(fields.note), number(fields.price, 1, 100000000), number(fields.units, 0, 10000))
+      catalogue.attachSingleListing(id, categoryId)
       event(actor, city, null, 'product_listed', id)
       return
     }
@@ -150,10 +164,16 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       }
     }
     const id = randomUUID()
-    const fee = rows.reduce((sum, row) => sum + feeFor(row.price, row.quantity), 0)
+    const rates = rows.map(row => commission.forListing({ id: row.id, kind: 'product', city_id: row.city_id, org_id: row.org_id }))
+    const fee = rows.reduce((sum, row, index) => sum + feeFor(row.price, row.quantity, rates[index].rate_bps), 0)
     run("INSERT INTO product_order VALUES (?,?,?,?,?,?,?,?,?,'held',?,?)",
       id, actor, first.city_id, first.org_id, first.zone, first.currency, now() + holdDuration, fields.key, quote, total, fee)
-    for (const row of rows) run('INSERT INTO product_line VALUES (?,?,?,?,?,?)', randomUUID(), id, row.id, row.name, row.price, row.quantity)
+    rows.forEach((row, index) => {
+      const line = randomUUID()
+      run('INSERT INTO product_line VALUES (?,?,?,?,?,?)', line, id, row.id, row.name, row.price, row.quantity)
+      commission.snapshot('product_line', line, rates[index])
+    })
+    payments.open({ kind: 'product_order', id, city: first.city_id, amount: total, currency: first.currency, actor })
     run('DELETE FROM product_cart WHERE customer_id=?', actor)
     event(actor, first.city_id, id, 'stock_held', 'Payment due within ten minutes')
     return id
@@ -175,6 +195,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       if (order.state !== 'held' || order.hold_until <= now()) fail(409, 'Payment failure is only applicable to an active hold.')
       releaseStock(order)
       run("INSERT INTO product_payment_event VALUES (?,?,?,?,'payment_failed')", fields.reference, order.id, amount, order.currency)
+      pay(order, 'failed', { actor, reference: fields.reference })
       run("UPDATE product_order SET state='payment_failed' WHERE id=?", order.id)
       audit(actor, order, 'payment_failed', fields.reference)
       return
@@ -183,6 +204,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     const late = order.state !== 'held' || order.hold_until <= now()
     if (late && order.state === 'held') releaseStock(order)
     post(order, 'capture', 'simulated_clearing', 'customer_funds', amount)
+    pay(order, 'captured', { actor, reference: fields.reference })
+    if (late) payments.refund('product_order', order.id, amount, { actor, reference: fields.reference })
     if (late) {
       post(order, 'late_refund', 'customer_funds', 'simulated_clearing', amount)
       openCase(order, 'Late payment automatically refunded in simulator')
@@ -214,7 +237,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     const shipment = get("SELECT * FROM product_shipment WHERE id=? AND line_id=? AND state='shipped'", fields.reference ?? '', line.id)
     if (!shipment) fail(409, 'This shipment is unavailable for delivery confirmation.')
     run("UPDATE product_shipment SET state='delivered' WHERE id=?", shipment.id)
-    const fee = feeFor(line.price, shipment.quantity)
+    const fee = lineFee(line, shipment.quantity)
     post(order, 'delivery:' + shipment.id, 'customer_funds', 'seller_payable', line.price * shipment.quantity - fee)
     post(order, 'delivery:' + shipment.id, 'customer_funds', 'commission', fee, 2)
     if (lines(order).every(item => totals('product_shipment', item.id, "AND state='delivered'") === item.quantity)) {
@@ -235,7 +258,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       }
       const id = randomUUID()
       run("INSERT INTO product_return VALUES (?,?,?,?,?,?,NULL,'requested')", id, line.id, quantity, checkedText(fields.note),
-        line.price * quantity, feeFor(line.price, quantity))
+        line.price * quantity, lineFee(line, quantity))
       audit(actor, order, action, id)
       return
     }
@@ -246,6 +269,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       post(order, 'return:' + item.id, 'seller_payable', 'simulated_clearing', item.amount - item.fee)
       post(order, 'return:' + item.id, 'commission', 'simulated_clearing', item.fee, 2)
       run("UPDATE product_return SET state='refunded' WHERE id=?", item.id)
+      payments.refund('product_order', order.id, item.amount, { actor, reference: item.id })
     } else {
       if (item.state !== 'requested' || !['restock', 'damaged', 'decline'].includes(fields.decision)) fail(409, 'Return inspection is unavailable.')
       if (fields.decision === 'decline') run("UPDATE product_return SET state='declined' WHERE id=?", item.id)
@@ -324,12 +348,17 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       if (order.state !== 'held') fail(409, 'Only an unpaid active hold can be cancelled.')
       releaseStock(order)
       run("UPDATE product_order SET state='cancelled' WHERE id=?", order.id)
+      pay(order, 'voided', { actor })
       audit(actor, order, 'hold_cancelled')
     }],
   }
 
   function perform(actor, fields) {
     const { action } = fields
+    if (action === 'create_product' || action === 'add_variant') {
+      catalogue.command(actor, action, fields)
+      return '/product-desk'
+    }
     if (['apply_seller', 'review_seller', 'list_product', 'edit_product'].includes(action)) {
       sellerAction(actor, action, fields)
       return '/product-desk'
@@ -381,19 +410,25 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
           AND (g.role IN ('operator','finance') OR (g.role='seller' AND g.org_id=o.org_id)
             OR (g.role='customer' AND o.customer_id=?)))
         ORDER BY o.rowid DESC LIMIT 100`, actor, actor)
-      return { reviews, inventory, orders }
+      return { reviews, inventory, orders, products: catalogue.sellerProducts(actor), categories: catalogue.categories('product') }
     },
     details(actor, id) {
       const order = readOrder(actor, id)
       const roles = { customer: customer(actor, order), seller: sameSeller(actor, order), operator: operating(actor, order), finance: financial(actor, order) }
       const payout = get('SELECT * FROM product_payout WHERE order_id=?', id)
       const { request_key, request_hash, ...visible } = order
+      const detailed = lines(order).map(line => ({
+        ...line, shipments: all('SELECT * FROM product_shipment WHERE line_id=? ORDER BY rowid', line.id),
+        returns: all('SELECT * FROM product_return WHERE line_id=? ORDER BY rowid', line.id),
+        ...(roles.finance || roles.seller ? { commission_bps: commission.rateOf('product_line', line.id) } : {}),
+      }))
+      const moneyView = roles.customer || roles.operator || roles.finance
+      const charges = payments.list('product_order', id)
       return {
         order: visible, roles,
-        lines: lines(order).map(line => ({
-          ...line, shipments: all('SELECT * FROM product_shipment WHERE line_id=? ORDER BY rowid', line.id),
-          returns: all('SELECT * FROM product_return WHERE line_id=? ORDER BY rowid', line.id),
-        })),
+        status: { ...productOrderStatus(order, detailed), payment: charges.find(item => item.purpose === 'charge')?.state ?? null },
+        payments: moneyView ? charges : [],
+        lines: detailed,
         payout: roles.finance ? payout : payout && { state: payout.state },
         reports: roles.finance ? all('SELECT reference,amount,currency,matched FROM product_settlement_report WHERE order_id=? ORDER BY id', id) : [],
         journal: roles.finance ? all('SELECT operation,debit,credit,amount FROM product_journal WHERE order_id=? ORDER BY rowid', id) : [],

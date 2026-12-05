@@ -1,3 +1,10 @@
+/**
+ * accounts.mjs · Named accounts: logins, password verifiers, lockout, sessions and admin access binding.
+ *
+ * Purpose: Own named_* and identity_* tables; switch between demo and account mode.
+ * Must never: store or log a plain password, or allow shared demo sessions in account mode.
+ * Dependencies: node:crypto (scrypt). Consumers: store.mjs, account-control.mjs.
+ */
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { accessEmail } from './access-gateway.mjs'

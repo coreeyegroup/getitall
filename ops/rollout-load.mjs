@@ -1,3 +1,10 @@
+/**
+ * rollout-load.mjs · CI capacity check for city rollout intake.
+ *
+ * Purpose: Drive concurrent synthetic orders against a temporary sandbox and assert intake limits hold.
+ * Must never: point at a real deployment or real data.
+ * Dependencies: app.mjs. Consumers: .github/workflows/sandbox.yml.
+ */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'

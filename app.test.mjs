@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { after, before, test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import { createApp } from './app.mjs'
 
 const revision = '7'.repeat(40)
@@ -21,7 +22,7 @@ test('identifies the running commit and sandbox', async () => {
   const response = await fetch(`${base}/health`)
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), {
-    project: 'getitall', status: 'ok', mode: 'sandbox', version: '0.8.0', revision,
+    project: 'getitall', status: 'ok', mode: 'sandbox', version: readFileSync(new URL('./VERSION', import.meta.url), 'utf8').trim(), revision,
   })
 })
 

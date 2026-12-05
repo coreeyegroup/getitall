@@ -1,3 +1,10 @@
+/**
+ * service-pages.mjs · HTML for the service workspace and booking pages.
+ *
+ * Purpose: Render forms that post idempotent service commands.
+ * Must never: decide permissions (service-pilot.mjs enforces).
+ * Dependencies: helpers from app.mjs. Consumers: app.mjs.
+ */
 import { randomUUID } from 'node:crypto'
 
 const moving = ['pending_assignment','assigned','accepted']
@@ -23,7 +30,8 @@ export function servicePages({ escape, form, money, date }) {
         ${r.can_review && r.state === 'submitted' ? command(session, 'review_provider', 'Review provider',
           select('Decision', 'decision', [['approved','Approve'],['declined','Decline']]), fields) : ''}
         ${own && r.state === 'approved' ? command(session, 'publish_package', 'Create package',
-          input('Package name','name') + input('Description','note') + input('Price in paise','price','','number') +
+          input('Package name','name') + input('Description','note') +
+          select('Service category','category',(record.categories ?? []).map(c => [c.id, c.path])) + input('Price in paise','price','','number') +
           input('Duration in minutes','minutes','60','number'), fields) : ''}
         ${own && r.state === 'approved' && packages.length ? command(session, 'publish_slot', 'Publish availability',
           select('Service package','package',packages.map(p => [p.id,p.name])) + input('Start time (India)','start','','datetime-local'), fields) : ''}</li>`

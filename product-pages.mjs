@@ -1,3 +1,10 @@
+/**
+ * product-pages.mjs · HTML for the product cart, seller workspace and product order pages.
+ *
+ * Purpose: Render forms that post idempotent product commands, including catalogue (product and variant) forms.
+ * Must never: decide permissions (it only hides controls; product-pilot.mjs enforces).
+ * Dependencies: helpers from app.mjs. Consumers: app.mjs.
+ */
 import { randomUUID } from 'node:crypto'
 
 const words = key => key.replaceAll('_', ' ')
@@ -37,19 +44,34 @@ export function productPages({ escape, form, money, date }) {
       const approve = review.can_review && review.state === 'submitted'
         ? command(session, 'review_seller', 'Review application',
           select('Decision', 'decision', [['approved','Approve seller'], ['declined','Decline seller']]), fields) : ''
+      const categories = (record.categories ?? []).map(item => [item.id, item.path])
+      const products = (record.products ?? []).filter(item => item.org_id === review.org_id)
       const list = review.can_sell && review.state === 'approved'
-        ? command(session, 'list_product', 'Publish product', text('Product name', 'name') + text('Description', 'note') +
+        ? command(session, 'list_product', 'Publish single product', text('Product name', 'name') + text('Description', 'note') +
+          select('Category', 'category', categories, 'general-products') +
+          input('Price in paise', 'price', '', 'type="number" min="1"') + input('Opening stock', 'units', '0', 'type="number" min="0"'), fields) : ''
+      const master = review.can_sell && review.state === 'approved'
+        ? command(session, 'create_product', 'Create product with variants', text('Product name', 'name') + text('Description', 'note') +
+          `<label>Brand (optional)<input name="brand" maxlength="60"></label>` + select('Category', 'category', categories), fields) : ''
+      const variant = review.can_sell && review.state === 'approved' && products.length
+        ? command(session, 'add_variant', 'Publish variant (SKU)', select('Product', 'product', products.map(item => [item.id, item.name])) +
+          input('SKU code', 'code', '', 'maxlength="64" pattern="[A-Za-z0-9._-]+"') +
+          `<label>Options, for example Colour=Black; Size=M<input name="options" maxlength="200"></label>` +
           input('Price in paise', 'price', '', 'type="number" min="1"') + input('Opening stock', 'units', '0', 'type="number" min="0"'), fields) : ''
       return `<li><h2>${escape(review.seller)}</h2><p>${escape(review.city_id)} · ${escape(words(review.state))}</p>
-        ${review.note ? `<p>${escape(review.note)}</p>` : ''}${apply}${approve}${list}</li>`
+        ${review.note ? `<p>${escape(review.note)}</p>` : ''}${apply}${approve}${list}${master}${variant}</li>`
     }).join('')
     const stock = record.inventory.map(item => `<li><h2>${escape(item.name)}</h2><p>Available stock: ${item.units}</p>
       ${command(session, 'edit_product', 'Save listing and stock',
         input('Stock adjustment', 'units', '0', 'type="number"') + input('Price in paise', 'price', item.price, 'type="number" min="1"') +
         select('Visibility', 'published', [['1','Published'],['0','Hidden']], String(item.published)),
         { city: item.city_id, org: item.org_id, listing: item.id })}</li>`).join('')
+    const catalogue = (record.products ?? []).map(item => `<li><h2>${escape(item.name)}</h2><p>${escape(item.category)}${item.brand ? ' · ' + escape(item.brand) : ''}</p>
+      <ul>${item.skus.map(sku => `<li>${escape(sku.code)}${sku.options !== '{}' ? ' · ' + escape(Object.values(JSON.parse(sku.options)).join(' / ')) : ''}
+        ${sku.listing_id ? ` · ${escape(sku.city_id)} · ${money(sku.price, sku.currency)} · stock ${sku.units}${sku.published ? '' : ' · hidden'}` : ' · not offered'}</li>`).join('')}</ul></li>`).join('')
     return `<section><h2>Product orders</h2>${orders ? '<ul>' + orders + '</ul>' : '<p>No product orders in your scope.</p>'}</section>
       ${reviews ? '<section><h2>Seller approvals and publishing</h2><ul class="cards">' + reviews + '</ul></section>' : ''}
+      ${catalogue ? '<section><h2>Catalogue</h2><ul class="cards">' + catalogue + '</ul></section>' : ''}
       ${stock ? '<section><h2>Inventory</h2><ul class="cards">' + stock + '</ul></section>' : ''}`
   }
 

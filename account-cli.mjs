@@ -1,3 +1,10 @@
+/**
+ * account-cli.mjs · Command-line client for the private account control socket.
+ *
+ * Purpose: Forward an administrator's account command (password on stdin) to the running service.
+ * Must never: accept a password as a command-line argument or print it.
+ * Dependencies: node:http over the Unix socket. Consumers: ./getitall account.
+ */
 import { request } from 'node:http'
 import { readFileSync } from 'node:fs'
 

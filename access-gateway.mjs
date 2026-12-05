@@ -1,3 +1,10 @@
+/**
+ * access-gateway.mjs · Cloudflare Access verification for the Main Admin HTTPS host.
+ *
+ * Purpose: Verify the Access JWT signature, issuer, audience and expiry before the admin dashboard is served.
+ * Must never: accept an unsigned or expired assertion, or fall back to anonymous access when verification is unavailable.
+ * Dependencies: node:crypto, fetch. Consumers: app.mjs.
+ */
 import { createPublicKey, verify } from 'node:crypto'
 
 export function accessEmail(value) {

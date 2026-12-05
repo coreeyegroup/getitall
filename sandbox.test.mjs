@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, rename, rm } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -184,7 +185,7 @@ test('snapshot and restore to a separate database preserve an in-flight order an
   const restored = join(directory, 'restored.sqlite')
   for (const [mode, from, to] of [['snapshot', dbPath, snapshot], ['restore', snapshot, restored]]) {
     const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', mode, from, to], { encoding: 'utf8' }))
-    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, managed_cities: 1 })
+    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, payments: 1, migrations: 9, managed_cities: 1 })
   }
   const duplicate = spawnSync(process.execPath, ['backup.mjs', 'restore', snapshot, restored], { encoding: 'utf8' })
   assert.equal(duplicate.status, 1)
@@ -364,7 +365,7 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
       if (response?.ok) {
         const health = await response.json()
         assert.equal(health.revision, revision)
-        assert.equal(health.version, '0.8.0')
+        assert.equal(health.version, readFileSync(new URL('./VERSION', import.meta.url), 'utf8').trim())
         return { url, child }
       }
       await delay(50)

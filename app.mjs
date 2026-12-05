@@ -1,3 +1,10 @@
+/**
+ * app.mjs · HTTP server, routing and page rendering for the sandbox.
+ *
+ * Purpose: Turn browser, JSON API and mobile requests into calls on store modules; enforce loopback origin, CSRF, sessions, security headers and request size limits.
+ * Must never: write SQL itself, trust a client-supplied actor or role, or expose stack traces to clients.
+ * Dependencies: store.mjs and the *-pages.mjs renderers. Consumers: ops/getitall.service (via the release start script), tests.
+ */
 import { createServer } from 'node:http'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync } from 'node:fs'
@@ -7,6 +14,7 @@ import { createStore, DomainError } from './store.mjs'
 import { productPages } from './product-pages.mjs'
 import { servicePages } from './service-pages.mjs'
 import { dashboardPages, dashboardTitles } from './dashboard-pages.mjs'
+import { commissionPages } from './commission-pages.mjs'
 import { createAccountControl } from './account-control.mjs'
 import { createAccessGateway } from './access-gateway.mjs'
 
@@ -98,6 +106,17 @@ function transactionList(rows) {
 const productView = productPages({ escape, form, money, date })
 const serviceView = servicePages({ escape, form, money, date })
 const dashboardView = dashboardPages({ escape, form, money, date })
+const commissionView = commissionPages({ escape, form, date })
+const words = key => String(key ?? '').replaceAll('_', ' ')
+// Order or booking, fulfilment or visit, and payment are separate answers (DEC-6).
+function statusPanel(status, payments, currency) {
+  if (!status) return ''
+  const parts = Object.entries(status).filter(([, value]) => value && value !== 'not_applicable')
+    .map(([key, value]) => `<span>${escape(words(key))}: <strong>${escape(words(value))}</strong></span>`).join(' · ')
+  const charges = (payments ?? []).map(item => `<li>${escape(item.purpose === 'charge' ? 'Charge' : 'Extra')} · ${money(item.amount, item.currency ?? currency)}
+    · ${escape(words(item.state))}${item.refunded ? ' · refunded ' + money(item.refunded, item.currency ?? currency) : ''}</li>`).join('')
+  return `<p class="status-panel">${parts}</p>${charges ? '<details><summary>Payments</summary><ul>' + charges + '</ul></details>' : ''}`
+}
 const mobileReads = new Set(['/health', '/sign-in', '/session', '/activity', '/cart', '/products', '/services'])
 const mobileWrites = new Set(['/sign-in', '/sign-out', '/product-action', '/service-action', '/checkout', '/action'])
 const mobileActions = {
@@ -215,7 +234,7 @@ export function createApp(revision = 'development', options = {}) {
 
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
-        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action'].includes(route)
+        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action', '/commission-action'].includes(route)
         if (!allowed) {
           response.setHeader('Allow', 'GET, HEAD')
           throw new DomainError(405, 'Method not allowed.')
@@ -276,6 +295,10 @@ export function createApp(revision = 'development', options = {}) {
           const location = store.service.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
         }
+        if (route === '/commission-action') {
+          const location = store.commission.command(actor, fields)
+          return api ? json(200, { location }) : redirect(location)
+        }
         if (route === '/product-action') {
           const location = store.product.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
@@ -322,6 +345,17 @@ export function createApp(revision = 'development', options = {}) {
         const record = store.dashboard.read(actor,dashboard,url.searchParams.get('city') ?? '')
         return api ? json(200,record) : render(200,dashboardTitles[dashboard],dashboardView.render(session,record,choices))
       }
+      if (route === '/commission') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        const record = store.commission.view(actor)
+        if (api) return json(200, record)
+        const choices = { organizations: store.organizations(),
+          categories: ['product', 'service'].flatMap(kind => store.catalogue.categories(kind).map(item => ({ ...item, kind }))) }
+        return render(200, 'Commission rules', commissionView.render(session, record, choices))
+      }
+      if (api && route === '/categories') {
+        return json(200, { product: store.catalogue.categories('product'), service: store.catalogue.categories('service') })
+      }
       if (serviceId || route === '/service-desk') {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
         store.service.expire()
@@ -329,7 +363,8 @@ export function createApp(revision = 'development', options = {}) {
           const record = store.service.details(actor, serviceId)
           const link = record.booking.customer_id === actor
             ? `<p><a href="getitall-sandbox://return?kind=service&amp;id=${serviceId}">Open in sandbox app</a></p>` : ''
-          return api ? json(200, record) : render(200, record.current.name, link + serviceView.bookingPage(session, record))
+          return api ? json(200, record) : render(200, record.current.name, link + statusPanel(record.status, record.payments, record.booking.currency) +
+            serviceView.bookingPage(session, record))
         }
         const record = store.service.desk(actor)
         return api ? json(200, record) : render(200, 'Service workspace', serviceView.desk(session, record))
@@ -341,7 +376,8 @@ export function createApp(revision = 'development', options = {}) {
           const record = store.product.details(actor, productId)
           const link = record.order.customer_id === actor
             ? `<p><a href="getitall-sandbox://return?kind=product&amp;id=${productId}">Open in sandbox app</a></p>` : ''
-          return api ? json(200, record) : render(200, 'Product order', link + productView.orderPage(session, record))
+          return api ? json(200, record) : render(200, 'Product order', link + statusPanel(record.status, record.payments, record.order.currency) +
+            productView.orderPage(session, record))
         }
         if (route === '/cart') {
           const record = store.product.cart(actor)
@@ -383,14 +419,22 @@ export function createApp(revision = 'development', options = {}) {
         const city = url.searchParams.get('city') || cities.find(item => item.enabled)?.id || cities[0].id
         const selected = cities.find(item => item.id === city)
         if (!selected) throw new DomainError(404, 'City not found.')
-        const rows = store.catalog(city, kind)
-        if (api) return json(200, { city: selected, listings: rows, ...(mobile ? { cities } : {}) })
+        const categories = store.catalogue.categories(kind)
+        const category = url.searchParams.get('category') ?? ''
+        if (category && !categories.some(item => item.id === category)) throw new DomainError(404, 'Category not found.')
+        const rows = store.catalog(city, kind, category)
+        if (api) return json(200, { city: selected, listings: rows, ...(mobile ? { cities } : { categories }) })
         const options = cities.map(item => `<option value="${item.id}"${city === item.id ? ' selected' : ''}>${escape(item.name)}</option>`).join('')
+        const categoryOptions = [['', 'All categories'], ...categories.map(item => [item.id, '\u2003'.repeat(item.depth) + item.name])]
+          .map(([id, name]) => `<option value="${escape(id)}"${category === id ? ' selected' : ''}>${escape(name)}</option>`).join('')
+        const pathOf = Object.fromEntries(categories.map(item => [item.id, item.path]))
         const cards = rows.map(item => `<li><h2><a href="/listing/${item.id}">${escape(item.name)}</a></h2>
+          ${pathOf[item.category_id] ? `<p>${escape(pathOf[item.category_id])}</p>` : ''}
           <p>${escape(item.partner)} · ${escape(item.zone)}</p><p><strong>${money(item.price, item.currency)}</strong>
           · ${item.available ? (kind === 'product' ? 'In stock' : 'Available') : 'Unavailable'}</p></li>`).join('')
         return render(200, kind === 'product' ? 'Browse products' : 'Browse services',
-          `<form method="get" action="${path}"><label>City<select name="city">${options}</select></label><button>Show listings</button></form>
+          `<form method="get" action="${path}"><label>City<select name="city">${options}</select></label>
+          <label>Category<select name="category">${categoryOptions}</select></label><button>Show listings</button></form>
           ${cards ? '<ul class="cards">' + cards + '</ul>' : '<p>No listings available in this city.</p>'}`)
       }
       if (offerId) {
@@ -401,13 +445,17 @@ export function createApp(revision = 'development', options = {}) {
         if (api) return json(200, mobile ? { ...item, servicePilot: Boolean(store.service.slot(item.id)) } : item)
         const details = `<p class="intro">${escape(item.description)}</p><dl><dt>Partner</dt><dd>${escape(item.partner)}</dd>
           <dt>Coverage</dt><dd>${escape(item.zone)}</dd><dt>Total</dt><dd>${money(item.price, item.currency)}</dd>
+          ${item.category_id ? `<dt>Category</dt><dd>${escape(store.catalogue.categories(item.kind).find(entry => entry.id === item.category_id)?.path ?? '')}</dd>` : ''}
           ${item.slot_start ? `<dt>Appointment</dt><dd>${date(item.slot_start, item.timezone)} to ${date(item.slot_end, item.timezone)}</dd>` : ''}</dl>`
+        const siblings = item.kind === 'product' ? store.catalogue.variants(item.id).filter(entry => entry.published) : []
+        const variantLinks = siblings.length > 1 ? `<nav aria-label="Variants" class="links">${siblings.map(entry => entry.listing_id === item.id
+          ? `<strong>${escape(entry.label)}</strong>` : `<a href="/listing/${escape(entry.listing_id)}">${escape(entry.label)}</a>`).join('')}</nav>` : ''
         const checkout = item.kind === 'product' ? productView.addProduct(session, item.id) :
           store.service.slot(item.id) ? serviceView.reserve(session, item) : form('/checkout', session,
           `<label>Confirm your zone<select name="zone" required><option value="">Choose a zone</option><option>${escape(item.zone)}</option></select></label>`,
           'Book with simulated payment',
           { listing: item.id, expectedPrice: item.price, key: randomUUID() })
-        return render(200, item.name, details + (!item.available ? '<p>Currently unavailable.</p>'
+        return render(200, item.name, details + variantLinks + (!item.available ? '<p>Currently unavailable.</p>'
           : session ? checkout : '<p><a href="/sign-in">Sign in to continue</a></p>'))
       }
       if (details || route === '/activity' || route === '/workspace') {
@@ -449,7 +497,8 @@ export function createApp(revision = 'development', options = {}) {
         const workspaceTitles = { customer: 'Customer workspace', operator: 'City operations', finance: 'Finance workspace',
           seller: 'Seller fulfillment', provider: 'Service jobs' }
         const title = route === '/activity' ? 'Activity' : roles.length === 1 ? workspaceTitles[roles[0]] : 'Workspace'
-        return render(200, title, '<div class="links"><a href="/product-desk">Product workspace</a><a href="/cart">Product cart</a><a href="/service-desk">Service workspace</a></div>' +
+        return render(200, title, '<div class="links"><a href="/product-desk">Product workspace</a><a href="/cart">Product cart</a><a href="/service-desk">Service workspace</a>' +
+          (roles.includes('finance') ? '<a href="/commission">Commission rules</a>' : '') + '</div>' +
           transactionList(rows) +
           (cityControls ? '<section><h2>City intake</h2>' + cityControls + '</section>' : '') +
           (history ? '<section><h2>City history</h2><ol>' + history + '</ol></section>' : '') +

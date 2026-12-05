@@ -1,3 +1,10 @@
+/**
+ * rollout.mjs · City rollout: intake modes, approvals, invites, pause and evidence.
+ *
+ * Purpose: Own city_rollout*, city_invite and city_launch_reviewer; expose the intake gate used by checkout and booking.
+ * Must never: open a city without the required approver, or stop in-flight orders when intake pauses.
+ * Dependencies: store helpers. Consumers: store.mjs, dashboard-data.mjs, app.mjs.
+ */
 export function createRollout({ get, all, run, has, fail, transaction, now }) {
   const settings = city => get('SELECT * FROM city_rollout WHERE city_id=?', city)
   const checker = (actor, city) => Boolean(get('SELECT 1 FROM city_launch_reviewer WHERE city_id=? AND actor_id=?', city, actor))
