@@ -164,7 +164,10 @@ export function createApp(revision = 'development', options = {}) {
     response.setHeader('X-Request-Id', requestId)
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-    response.setHeader('Referrer-Policy', 'no-referrer')
+    // same-origin, not no-referrer: with no-referrer, browsers send "Origin: null" on form posts (Fetch standard), which
+    // checkOrigin must reject, so browser sign-in through the SSH tunnel failed. same-origin still sends nothing to
+    // other sites.
+    response.setHeader('Referrer-Policy', 'same-origin')
     response.setHeader('X-Robots-Tag', 'noindex, nofollow')
     response.setHeader('Cache-Control', 'no-store')
     const send = (status, type, content) => {
@@ -199,7 +202,6 @@ export function createApp(revision = 'development', options = {}) {
     const render = (status, title, body) => send(status, htmlType, page(path, session, title, body))
     try {
       if (hosted) {
-        response.setHeader('Referrer-Policy', 'same-origin')
         if (api || path === '/health') throw new DomainError(404, 'Endpoint not found.')
         if (request.method === 'POST' && request.headers.origin !== admin.origin) {
           throw new DomainError(403, 'Open the admin dashboard directly and retry the action.')

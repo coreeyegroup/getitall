@@ -53,3 +53,14 @@ test('handles HEAD, unsupported methods, and unknown paths', async () => {
   assert.equal(missing.status, 404)
   assert.match(await missing.text(), /Back to home/)
 })
+
+test('lets browsers send their real origin on form posts through the tunnel', async () => {
+  // With Referrer-Policy: no-referrer, browsers send "Origin: null" on form posts and every sign-in was refused.
+  const page = await fetch(base + '/sign-in')
+  assert.equal(page.headers.get('referrer-policy'), 'same-origin')
+  const post = origin => fetch(base + '/sign-in', {
+    method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body: 'actor=customer&code=x',
+  })
+  assert.equal((await post(base)).status, 503)
+  assert.equal((await post('null')).status, 403)
+})

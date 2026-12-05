@@ -4,6 +4,15 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.10.1] · 2026-12-05 · Agent: Claude
+- Fix: browser sign-in through the SSH tunnel failed with "Open the loopback sandbox directly or through its SSH
+  tunnel." Pages sent `Referrer-Policy: no-referrer`, so browsers posted forms with `Origin: null`, which the
+  loopback origin check rightly refuses. Pages now send `same-origin` (still nothing to other sites). The origin check
+  is unchanged.
+- Verified: headless Chromium sign-in form before (refused, `Origin: null`) and after (dashboard chooser); new test in
+  `app.test.mjs`; full suite.
+- Not verified: on the owner's Windows browser.
+
 ## [0.10.0] · 2026-12-05 · Agent: Claude
 - Stage 2a · Suppliers, search and platform settings (MW-2). Blueprint approved and added as `docs/BLUEPRINT.md`;
   owner decision O-8 closed. Gaps: G-12 partly closed.
