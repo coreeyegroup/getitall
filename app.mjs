@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createStore, DomainError } from './store.mjs'
+import { productPages } from './product-pages.mjs'
 
 const version = readFileSync(new URL('./VERSION', import.meta.url), 'utf8').trim()
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
@@ -90,9 +91,11 @@ function transactionList(rows) {
     <p>${escape(row.zone)} · ${escape(labels[row.state])}</p><p>${money(row.amount, row.currency)}</p></li>`).join('')}</ul>`
 }
 
+const productView = productPages({ escape, form, money, date })
+
 export function createApp(revision = 'development', options = {}) {
   const accessEnabled = typeof options.accessCode === 'string' && options.accessCode.length >= 24
-  const store = createStore(options.dbPath ?? ':memory:', accessEnabled ? options.accessCode : randomUUID())
+  const store = createStore(options.dbPath ?? ':memory:', accessEnabled ? options.accessCode : randomUUID(), options.now)
   const signInAttempts = new Map()
   const app = createServer(async (request, response) => {
     const requestId = randomUUID()
@@ -122,11 +125,12 @@ export function createApp(revision = 'development', options = {}) {
       session = accessEnabled && cookie ? store.session(cookie) : undefined
       let actor = session?.actor_id
       const details = route.match(/^\/activity\/([a-f0-9-]{36})$/)?.[1]
+      const productId = route.match(/^\/product-orders\/([a-f0-9-]{36})$/)?.[1]
       const offerId = route.match(/^\/listing\/([a-z0-9-]{1,50})$/)?.[1]
 
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
-        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action'].includes(route)
+        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action'].includes(route)
         if (!allowed) {
           response.setHeader('Allow', 'GET, HEAD')
           throw new DomainError(405, 'Method not allowed.')
@@ -166,7 +170,12 @@ export function createApp(revision = 'development', options = {}) {
           response.setHeader('Set-Cookie', 'getitall_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
           return api ? json(200, { signedOut: true }) : redirect('/')
         }
+        if (route === '/product-action') {
+          const location = store.product.command(actor, fields)
+          return api ? json(200, { location }) : redirect(location)
+        }
         if (route === '/checkout') {
+          store.product.expire()
           const id = store.checkout(actor, fields)
           return api ? json(200, { id }) : redirect('/activity/' + id)
         }
@@ -183,6 +192,20 @@ export function createApp(revision = 'development', options = {}) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         response.setHeader('Allow', 'GET, HEAD')
         throw new DomainError(405, 'Method not allowed.')
+      }
+      if (productId || route === '/cart' || route === '/product-desk') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        store.product.expire()
+        if (productId) {
+          const record = store.product.details(actor, productId)
+          return api ? json(200, record) : render(200, 'Product order', productView.orderPage(session, record))
+        }
+        if (route === '/cart') {
+          const record = store.product.cart(actor)
+          return api ? json(200, record) : render(200, 'Product cart', productView.cart(session, record))
+        }
+        const record = store.product.workspace(actor)
+        return api ? json(200, record) : render(200, 'Product workspace', productView.workspace(session, record))
       }
       if (route === '/health') {
         store.db.prepare('SELECT 1 FROM city LIMIT 1').get()
@@ -203,6 +226,7 @@ export function createApp(revision = 'development', options = {}) {
       }
       if (route === '/products' || route === '/services') {
         const kind = route === '/products' ? 'product' : 'service'
+        if (kind === 'product') store.product.expire()
         const cities = store.cities()
         const city = url.searchParams.get('city') || cities.find(item => item.enabled)?.id || cities[0].id
         const selected = cities.find(item => item.id === city)
@@ -218,15 +242,16 @@ export function createApp(revision = 'development', options = {}) {
           ${cards ? '<ul class="cards">' + cards + '</ul>' : '<p>No listings available in this city.</p>'}`)
       }
       if (offerId) {
+        store.product.expire()
         const item = store.listing(offerId)
         if (!item) throw new DomainError(404, 'Listing unavailable.')
         if (api) return json(200, item)
         const details = `<p class="intro">${escape(item.description)}</p><dl><dt>Partner</dt><dd>${escape(item.partner)}</dd>
           <dt>Coverage</dt><dd>${escape(item.zone)}</dd><dt>Total</dt><dd>${money(item.price, item.currency)}</dd>
           ${item.slot_start ? `<dt>Appointment</dt><dd>${date(item.slot_start, item.timezone)} to ${date(item.slot_end, item.timezone)}</dd>` : ''}</dl>`
-        const checkout = form('/checkout', session,
+        const checkout = item.kind === 'product' ? productView.addProduct(session, item.id) : form('/checkout', session,
           `<label>Confirm your zone<select name="zone" required><option value="">Choose a zone</option><option>${escape(item.zone)}</option></select></label>`,
-          item.kind === 'product' ? 'Buy with simulated payment' : 'Book with simulated payment',
+          'Book with simulated payment',
           { listing: item.id, expectedPrice: item.price, key: randomUUID() })
         return render(200, item.name, details + (!item.available ? '<p>Currently unavailable.</p>'
           : session ? checkout : '<p><a href="/sign-in">Sign in to continue</a></p>'))
@@ -270,7 +295,8 @@ export function createApp(revision = 'development', options = {}) {
         const workspaceTitles = { customer: 'Customer workspace', operator: 'City operations', finance: 'Finance workspace',
           seller: 'Seller fulfillment', provider: 'Service jobs' }
         const title = route === '/activity' ? 'Activity' : roles.length === 1 ? workspaceTitles[roles[0]] : 'Workspace'
-        return render(200, title, transactionList(rows) +
+        return render(200, title, '<div class="links"><a href="/product-desk">Product workspace</a><a href="/cart">Product cart</a></div>' +
+          transactionList(rows) +
           (cityControls ? '<section><h2>City intake</h2>' + cityControls + '</section>' : '') +
           (history ? '<section><h2>City history</h2><ol>' + history + '</ol></section>' : '') +
           (route === '/workspace' ? form('/sign-out', session, '', 'Sign out') : ''))
@@ -285,7 +311,18 @@ export function createApp(revision = 'development', options = {}) {
         : '<p><a href="/">Back to home</a> · <a href="/activity">Activity</a></p>')
     }
   })
-  app.on('close', () => store.db.close())
+  const holdSweep = setInterval(() => {
+    try {
+      store.product.expire()
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'hold_sweep_failed', code: error.code ?? 'internal' }))
+    }
+  }, 60000)
+  holdSweep.unref()
+  app.on('close', () => {
+    clearInterval(holdSweep)
+    store.db.close()
+  })
   return app
 }
 

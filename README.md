@@ -4,7 +4,11 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
-## Phase 1 release
+## Phase 2 product pilot
+
+[Product pilot walkthrough and release gates](docs/product-pilot.md) covers seller reviews, stock, held checkout, shipments, returns, simulated payouts and reconciliation. The public domain serves browse pages. Product transactions run through the private sandbox.
+
+## Phase 1 foundation
 
 | Blueprint item | Sandbox outcome |
 |---|---|
@@ -32,9 +36,7 @@ Open http://127.0.0.1:18981 in your local browser. The app stores state under `.
 
 | Step | Entry and action | Expected result |
 |---|---|---|
-| Buy | Sign in as Asha → Shop → Desk lamp → Indiranagar → Buy with simulated payment | Activity shows one order with a simulated payment. The initial lamp stock is one. |
-| Deliver | Sign in as Meera → Workspace → Desk lamp → Mark packed → Mark shipped → Confirm delivery with synthetic evidence | Both customer and seller see Completed. Ravi cannot access this seller's record. |
-| Settle | Sign in as Kiran → Workspace → Desk lamp → Simulate payout → Compare payout with sandbox report | State is Reconciled. On ₹1,499 of simulated collection, the fee is ₹149.90 and the simulated payout ₹1,349.10. |
+| Shop | Open the [Phase 2 product walkthrough](docs/product-pilot.md#pilot-walkthrough) | Use the cart, delivery and finance workspaces for product orders. |
 | Book | As Asha, Book services → Appliance setup → confirm zone and simulated payment | Activity shows Awaiting assignment. A competing checkout for the same slot is rejected. |
 | Execute | As Ishan, assign Neha. Switch to Neha and accept, record arrival, then enter synthetic completion evidence. | Activity shows Completed. Declining an assignment returns it to the operator for another assignment. |
 | Close | As Kiran, simulate and reconcile the service payout. Alternatively, before payout, submit a full refund request as Asha and approve as Kiran. | Reconciled or Refunded appears in the customer timeline. A pending refund blocks payout. |

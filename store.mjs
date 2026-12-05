@@ -1,8 +1,10 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { createProductPilot } from './product-pilot.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
+const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
 const randomToken = () => randomBytes(32).toString('hex')
 
 export class DomainError extends Error {
@@ -13,7 +15,7 @@ export class DomainError extends Error {
 }
 const fail = (status, message) => { throw new DomainError(status, message) }
 
-export function createStore(path, sessionKey) {
+export function createStore(path, sessionKey, now = Date.now) {
   const hash = value => createHmac('sha256', sessionKey).update(value).digest('hex')
   const db = new DatabaseSync(path)
   const { get, all, run } = {
@@ -67,6 +69,11 @@ export function createStore(path, sessionKey) {
         ('mysuru-lamp','product','mysuru','west','Desk lamp','Adjustable lamp for Mysuru delivery.',139900,2,1,NULL,NULL);
       PRAGMA user_version=1;
     `)
+  })
+
+  transaction(() => {
+    // Keep the foundation schema version readable by the previous release.
+    if (!get("SELECT 1 FROM sqlite_schema WHERE name='product_journal'")) db.exec(productMigration)
   })
 
   function audit(actor, city, id, action, detail) {
@@ -131,6 +138,7 @@ export function createStore(path, sessionKey) {
 
   return {
     db,
+    product: createProductPilot({ get, all, run, transaction, has, fail, now }),
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     cities: () => all('SELECT * FROM city ORDER BY id'),
     cityScope: actor => all(`SELECT c.* FROM city c JOIN grant_scope g ON g.city_id=c.id

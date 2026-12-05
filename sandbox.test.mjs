@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createApp } from './app.mjs'
 
-async function fixture(t) {
+async function fixture(t, now) {
   const directory = await mkdtemp(join(tmpdir(), 'getitall-test-'))
   const dbPath = join(directory, 'sandbox.sqlite')
   const accessCode = randomBytes(20).toString('hex')
@@ -22,7 +22,7 @@ async function fixture(t) {
     await rm(directory, { recursive: true, force: true })
   })
   async function start(path = dbPath, code = accessCode) {
-    const app = createApp('test', { dbPath: path, accessCode: code })
+    const app = createApp('test', { dbPath: path, accessCode: code, now })
     apps.push(app)
     app.listen(0, '127.0.0.1')
     await once(app, 'listening')
@@ -188,7 +188,7 @@ test('snapshot and restore to a separate database preserve an in-flight order an
   const restored = join(directory, 'restored.sqlite')
   for (const [mode, from, to] of [['snapshot', dbPath, snapshot], ['restore', snapshot, restored]]) {
     const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', mode, from, to], { encoding: 'utf8' }))
-    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1 })
+    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0 })
   }
   const duplicate = spawnSync(process.execPath, ['backup.mjs', 'restore', snapshot, restored], { encoding: 'utf8' })
   assert.equal(duplicate.status, 1)
@@ -245,16 +245,32 @@ test('HTML forms carry both journeys through customer and staff handoffs', async
     assert.equal(response.next, path, response.html)
   }
   await signIn(customer, 'customer')
-  const product = await checkout('lamp', 'Buy with simulated payment')
+  async function productForm(client, path, action, fields) {
+    const detail = await client(path)
+    assert.equal(detail.status, 200, detail.html)
+    const forms = detail.html.match(/<form method="post" action="\/product-action">[\s\S]*?<\/form>/g) ?? []
+    const commandFields = forms.map(hidden).find(item => item.action === action)
+    assert.ok(commandFields, 'Missing form for ' + action)
+    const response = await client('/product-action', { ...commandFields, ...fields })
+    assert.equal(response.status, 303, response.html)
+    return response.next
+  }
+  assert.equal(await productForm(customer, '/listing/lamp', 'cart_item', { quantity: '1' }), '/cart')
+  const product = await productForm(customer, '/cart', 'hold_cart', { zone: 'Indiranagar' })
+  assert.match(product, /^\/product-orders\//)
+  await signIn(staff, 'operator')
+  await productForm(staff, product, 'capture_payment')
   await signIn(staff, 'seller')
-  assert.match((await staff('/workspace')).html, /Seller fulfillment/)
-  await command(product, 'pack')
-  await command(product, 'ship')
-  await command(product, 'deliver', { note: 'Demo delivery receipt' })
+  await productForm(staff, product, 'ship_product', { quantity: '1', reference: 'FORM-LAMP' })
+  await productForm(staff, product, 'deliver_product')
   await signIn(staff, 'finance')
-  await command(product, 'payout')
-  await command(product, 'reconcile')
-  assert.match((await customer(product)).html, /Reconciled/)
+  await productForm(staff, product, 'prepare_settlement')
+  await signIn(staff, 'finance-review')
+  await productForm(staff, product, 'approve_settlement')
+  const expected = (await staff(product)).html.match(/Expected report: (demo-[a-f0-9-]+) ·/)
+  assert.ok(expected)
+  await productForm(staff, product, 'match_settlement', { reference: expected[1], amount: '134910', currency: 'INR' })
+  assert.match((await customer(product)).html, /reconciled/)
   const service = await checkout('setup', 'Book with simulated payment')
   assert.match((await customer(service)).html, /Awaiting assignment/)
   await signIn(staff, 'operator')
@@ -268,7 +284,7 @@ test('HTML forms carry both journeys through customer and staff handoffs', async
   await command(service, 'payout')
   await command(service, 'reconcile')
   const history = (await customer('/activity')).html
-  assert.match(history, /Desk lamp/)
+  assert.match(history, /Product workspace/)
   assert.match(history, /Appliance setup/)
   assert.match((await customer(service)).html, /Reconciled/)
 })
@@ -333,7 +349,7 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
       if (response?.ok) {
         const health = await response.json()
         assert.equal(health.revision, revision)
-        assert.equal(health.version, '0.2.0')
+        assert.equal(health.version, '0.3.0')
         return { url, child }
       }
       await delay(50)
@@ -341,10 +357,10 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
     assert.fail('Packaged service did not become healthy: ' + errors)
   }
 
-  async function signIn(url, code) {
+  async function signIn(url, code, actor) {
     const response = await fetch(url + '/api/v1/sign-in', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ actor: 'customer', code }),
+      body: JSON.stringify({ actor, code }),
     })
     const { csrf } = await result(response)
     return { cookie: response.headers.get('set-cookie').split(';')[0], 'x-csrf-token': csrf, 'content-type': 'application/json' }
@@ -352,25 +368,194 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
 
   const first = await start(accessCode)
   const second = await start(accessCode)
-  const headers = await signIn(first.url, accessCode)
-  const commands = [order('lamp', 149900), order('lamp', 149900)]
-  const checkouts = await Promise.all([first.url, second.url].map((url, index) => fetch(url + '/api/v1/checkout', {
-    method: 'POST', headers, body: JSON.stringify(commands[index]),
+  const buyers = await Promise.all([first, second].map(async ({ url }, index) => {
+    const actor = index ? 'customer-two' : 'customer'
+    const headers = await signIn(url, accessCode, actor)
+    const post = (action, fields) => fetch(url + '/api/v1/product-action', {
+      method: 'POST', headers, body: JSON.stringify({ action, commandId: randomUUID(), ...fields }),
+    })
+    await result(post('cart_item', { listing: 'lamp', quantity: '1' }))
+    const { quote } = await result(fetch(url + '/api/v1/cart', { headers }))
+    return { actor, headers, post, quote }
+  }))
+  const checkouts = await Promise.all(buyers.map(buyer => buyer.post('hold_cart', {
+    quote: buyer.quote, key: randomUUID(), zone: 'Indiranagar',
   })))
   assert.deepEqual(checkouts.map(response => response.status).sort(), [200, 409])
-  const { id } = await result(checkouts.find(response => response.ok))
+  const winner = checkouts.findIndex(response => response.ok)
+  const { actor, headers } = buyers[winner]
+  const { location } = await result(checkouts[winner])
   await Promise.all([stop(first.child), stop(second.child)])
 
   const restarted = await start(accessCode)
-  assert.equal((await result(fetch(restarted.url + '/api/v1/activity/' + id, { headers }))).sale.state, 'paid')
+  assert.equal((await result(fetch(restarted.url + '/api/v1' + location, { headers }))).order.state, 'held')
   await stop(restarted.child)
   const newCode = randomBytes(24).toString('hex')
   const rotated = await start(newCode)
-  await result(fetch(rotated.url + '/api/v1/activity/' + id, { headers }), 401)
-  const newHeaders = await signIn(rotated.url, newCode)
-  assert.equal((await result(fetch(rotated.url + '/api/v1/activity/' + id, { headers: newHeaders }))).sale.state, 'paid')
+  await result(fetch(rotated.url + '/api/v1' + location, { headers }), 401)
+  const newHeaders = await signIn(rotated.url, newCode, actor)
+  assert.equal((await result(fetch(rotated.url + '/api/v1' + location, { headers: newHeaders }))).order.state, 'held')
   await stop(rotated.child)
   const disabled = await start('')
   assert.equal((await result(fetch(disabled.url + '/api/v1/sign-in'))).enabled, false)
-  await result(fetch(disabled.url + '/api/v1/activity/' + id, { headers: newHeaders }), 401)
+  await result(fetch(disabled.url + '/api/v1' + location, { headers: newHeaders }), 401)
+})
+
+const productCommand = (client, action, extra = {}) => client('/product-action', {
+  action, commandId: randomUUID(), ...extra,
+})
+async function cartHold(client) {
+  const { quote } = await result(client('/cart'))
+  return { quote, zone: 'Indiranagar', key: randomUUID() }
+}
+const orderId = location => location.split('/').at(-1)
+
+test('product pilot: seller approval, inventory, price revalidation and last-stock contention', async t => {
+  const { login, api } = await fixture(t)
+  const [applicant, operator, otherOperator, seller, customer, other] = await Promise.all([
+    login('seller-applicant'), login('operator'), login('operator-two'), login('seller'), login('customer'), login('customer-two'),
+  ])
+  const scope = { city: 'bengaluru', org: 'north' }
+  const listing = { ...scope, name: 'Demo kettle', note: 'Synthetic listing', units: '2', price: '50000' }
+  await result(productCommand(applicant, 'list_product', listing), 403)
+  await result(productCommand(applicant, 'apply_seller', { ...scope, note: 'Synthetic seller profile' }))
+  await result(productCommand(otherOperator, 'review_seller', { ...scope, decision: 'approved' }), 403)
+  await result(productCommand(operator, 'review_seller', { ...scope, decision: 'approved' }))
+  await result(productCommand(applicant, 'list_product', listing))
+  const { listings } = await result(api('/products'))
+  const kettle = listings.find(item => item.name === 'Demo kettle')
+  assert.equal(kettle.available, 2)
+  await result(productCommand(customer, 'cart_item', { listing: kettle.id, quantity: '2' }))
+  const stale = await cartHold(customer)
+  const edit = { ...scope, listing: kettle.id, price: '55000', published: '1', units: '-1', commandId: randomUUID() }
+  await result(productCommand(seller, 'edit_product', edit), 403)
+  await result(productCommand(applicant, 'edit_product', edit))
+  await result(productCommand(applicant, 'edit_product', edit))
+  assert.equal((await result(api('/listing/' + kettle.id))).available, 1)
+  await result(productCommand(applicant, 'edit_product', { ...edit, units: '1' }), 409)
+  await result(productCommand(customer, 'hold_cart', stale), 409)
+  await result(productCommand(customer, 'cart_item', { listing: kettle.id, quantity: '1' }))
+  await result(productCommand(other, 'cart_item', { listing: kettle.id, quantity: '1' }))
+  const holds = await Promise.all([
+    productCommand(customer, 'hold_cart', await cartHold(customer)),
+    productCommand(other, 'hold_cart', await cartHold(other)),
+  ])
+  assert.deepEqual(holds.map(response => response.status).sort(), [200, 409])
+  const { location } = await result(holds.find(response => response.ok))
+  const winner = holds[0].ok ? customer : other
+  assert.equal((await result(winner(location))).order.amount, 55000)
+  assert.equal((await result(api('/listing/' + kettle.id))).available, 0)
+})
+
+test('product pilot: expired hold, late capture and exact-once cancellation/callback', async t => {
+  let timestamp = Date.now()
+  const { login, api } = await fixture(t, () => timestamp)
+  const [customer, operator, finance] = await Promise.all([login('customer'), login('operator'), login('finance')])
+  await result(productCommand(customer, 'cart_item', { listing: 'lamp', quantity: '1' }))
+  const checkout = await cartHold(customer)
+  const hold = await result(productCommand(customer, 'hold_cart', checkout))
+  assert.deepEqual(await result(productCommand(customer, 'hold_cart', checkout)), hold)
+  const { location } = hold
+  const order = orderId(location)
+  timestamp += 600001
+  assert.equal((await result(api('/listing/lamp'))).available, 1)
+  assert.equal((await result(customer(location))).order.state, 'expired')
+  const event = { order, reference: randomUUID(), amount: '149900', currency: 'INR' }
+  await result(productCommand(operator, 'capture_payment', { ...event, amount: '1' }), 409)
+  await result(productCommand(operator, 'capture_payment', event))
+  await result(productCommand(operator, 'capture_payment', event))
+  await result(productCommand(operator, 'capture_payment', { ...event, reference: randomUUID() }), 409)
+  const record = await result(finance(location))
+  assert.equal(record.order.state, 'late_refunded')
+  assert.deepEqual(record.journal.map(item => item.operation), ['capture', 'late_refund'])
+  assert.equal(record.cases[0].state, 'open')
+  assert.equal((await result(api('/listing/lamp'))).available, 1)
+  await result(productCommand(customer, 'cancel_hold', { order }), 409)
+
+  await result(productCommand(customer, 'cart_item', { listing: 'lamp', quantity: '1' }))
+  const next = await result(productCommand(customer, 'hold_cart', await cartHold(customer)))
+  const nextOrder = orderId(next.location)
+  const race = await Promise.all([
+    productCommand(customer, 'cancel_hold', { order: nextOrder }),
+    productCommand(operator, 'capture_payment', { ...event, order: nextOrder, reference: randomUUID() }),
+  ])
+  assert.equal(race[1].status, 200)
+  const outcome = (await result(finance(next.location))).order.state
+  assert.equal(outcome, race[0].ok ? 'late_refunded' : 'paid')
+  assert.equal((await result(api('/listing/lamp'))).available, race[0].ok ? 1 : 0)
+})
+
+test('product pilot: split delivery, selected-line refund, support, payout mismatch and reversal', async t => {
+  const { login, api } = await fixture(t)
+  const [customer, operator, seller, outsider, maker, checker] = await Promise.all([
+    login('customer'), login('operator'), login('seller'), login('seller-two'), login('finance'), login('finance-review'),
+  ])
+  await result(productCommand(customer, 'cart_item', { listing: 'tools', quantity: '2' }))
+  await result(productCommand(customer, 'cart_item', { listing: 'lamp', quantity: '1' }))
+  const { location } = await result(productCommand(customer, 'hold_cart', await cartHold(customer)))
+  const order = orderId(location)
+  await result(outsider(location), 404)
+  const { lines, order: purchase } = await result(customer(location))
+  const tools = lines.find(item => item.listing_id === 'tools').id
+  const lamp = lines.find(item => item.listing_id === 'lamp').id
+  await result(productCommand(operator, 'capture_payment', { order, amount: String(purchase.amount), currency: 'INR', reference: randomUUID() }))
+  async function deliver(line, tracking) {
+    await result(productCommand(seller, 'ship_product', { order, line, quantity: '1', reference: tracking }))
+    const shipment = (await result(seller(location))).lines.find(item => item.id === line).shipments.find(item => item.tracking === tracking)
+    await result(productCommand(seller, 'deliver_product', { order, line, reference: shipment.id }))
+  }
+  await deliver(tools, 'TOOLS-1')
+  await result(productCommand(seller, 'ship_product', { order, line: tools, quantity: '2', reference: 'OVER' }), 409)
+  await result(productCommand(customer, 'request_return', { order, line: tools, quantity: '2', note: 'Synthetic return' }), 409)
+  await result(productCommand(customer, 'request_return', { order, line: tools, quantity: '1', note: 'Synthetic return' }))
+  const item = (await result(seller(location))).lines.find(line => line.id === tools).returns[0]
+  await result(productCommand(seller, 'inspect_return', { order, line: tools, reference: item.id, decision: 'restock' }))
+  await result(productCommand(maker, 'refund_return', { order, line: tools, reference: item.id }))
+  assert.equal((await result(api('/listing/tools'))).units, 1)
+  await deliver(tools, 'TOOLS-2')
+  await deliver(lamp, 'LAMP-1')
+  assert.equal((await result(customer(location))).order.state, 'delivered')
+  await result(productCommand(customer, 'open_case', { order, note: 'Check shipping tracking' }))
+  await result(productCommand(maker, 'prepare_settlement', { order }), 409)
+  const { cases } = await result(operator(location))
+  await result(productCommand(operator, 'resolve_case', { order, reference: cases[0].id, note: 'Tracking confirmed' }))
+  await result(productCommand(maker, 'prepare_settlement', { order }))
+  await result(productCommand(maker, 'approve_settlement', { order }), 403)
+  await result(productCommand(checker, 'approve_settlement', { order }))
+  let record = await result(maker(location))
+  assert.equal(record.payout.amount, (149900 + 89900) * 0.9)
+  const reference = record.payout.provider_ref
+  await result(productCommand(maker, 'match_settlement', { order, reference, amount: '1', currency: 'INR' }))
+  assert.equal((await result(maker(location))).payout.state, 'mismatch')
+  await result(productCommand(maker, 'match_settlement', { order, reference, amount: String(record.payout.amount), currency: 'INR' }))
+  record = await result(maker(location))
+  assert.equal(record.payout.state, 'reconciled')
+  assert.deepEqual(record.reports.map(report => report.matched), [0, 1])
+  assert.deepEqual((await result(customer(location))).reports, [])
+  await result(productCommand(maker, 'reverse_settlement', { order, reference }), 403)
+  await result(productCommand(checker, 'reverse_settlement', { order, reference }))
+  assert.equal((await result(maker(location))).payout.state, 'reversed')
+  assert.equal((await result(operator(location))).cases.at(-1).state, 'open')
+})
+
+test('product pilot: provider failure releases the hold and restore preserves the exception trail', async t => {
+  const { login, api, directory, dbPath, start } = await fixture(t)
+  const [customer, operator, finance] = await Promise.all([login('customer'), login('operator'), login('finance')])
+  await result(productCommand(customer, 'cart_item', { listing: 'lamp', quantity: '1' }))
+  const { location } = await result(productCommand(customer, 'hold_cart', await cartHold(customer)))
+  const order = orderId(location)
+  const failure = { order, reference: randomUUID(), amount: '149900', currency: 'INR' }
+  await result(productCommand(operator, 'fail_payment', failure))
+  await result(productCommand(operator, 'fail_payment', failure))
+  await result(productCommand(operator, 'capture_payment', failure), 409)
+  assert.equal((await result(finance(location))).journal.length, 0)
+  assert.equal((await result(api('/listing/lamp'))).available, 1)
+  const recovered = join(directory, 'pilot-restore.sqlite')
+  const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', 'restore', dbPath, recovered], { encoding: 'utf8' }))
+  assert.equal(receipt.product_orders, 1)
+  const restoredHost = await start(recovered)
+  const restoredOperator = await login('operator', restoredHost)
+  await result(productCommand(restoredOperator, 'capture_payment', { ...failure, reference: randomUUID() }))
+  assert.equal((await result(restoredOperator(location))).order.state, 'late_refunded')
+  assert.equal((await result(operator(location))).order.state, 'payment_failed')
 })

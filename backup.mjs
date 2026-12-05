@@ -30,6 +30,9 @@ try {
       audit: copy.prepare('SELECT count(*) AS total FROM audit').get().total,
       journal: copy.prepare('SELECT count(*) AS total FROM journal').get().total,
     }
+    if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='product_order'").get()) {
+      receipt.product_orders = copy.prepare('SELECT count(*) AS total FROM product_order').get().total
+    }
   } finally {
     copy.close()
   }
