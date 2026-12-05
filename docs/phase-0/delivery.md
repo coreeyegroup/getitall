@@ -18,7 +18,7 @@
 | P4-01 · 4 · Mobile and QA | Device-tested booking and commerce app. Start internal builds after stable P2/P3 contracts. | Android/iOS shared client, secure session storage, payment return, accessibility, notification consent and activity. | Device, poor-network, version compatibility and rollback checks pass. Store submission requires authorization. |
 | P5-01 · 5 · City operations and reliability | Second live city with scalable capacity. Depends on prior production evidence and staffed city operations. | City settings, partner supply, release flags, capacity, metrics and scoped support. | City isolation, pause, peak load and restore pass. Review pilot run data before increasing exposure. |
 
-The existing release on GitHub exposes the browse-only sandbox. A separate local Phase 1 draft exists for synthetic transactions. Its verification evidence must be rerun on its intended release revision. Public pilot stages require new implementation and environment evidence.
+The Phase 0 baseline was a browse-only sandbox. See the [repository README](../../README.md#phase-1-release) for the Phase 1 synthetic transaction release and its verification commands. Public pilot stages require new implementation and environment evidence.
 
 ### First build increment
 

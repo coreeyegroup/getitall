@@ -1,65 +1,292 @@
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createStore, DomainError } from './store.mjs'
 
 const version = readFileSync(new URL('./VERSION', import.meta.url), 'utf8').trim()
-const revisionUrl = new URL('./REVISION', import.meta.url)
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
-const sections = {
-  '/': {
-    title: 'Shop products. Book local services.',
-    description: 'Explore the Get It All marketplace sandbox with sample listings.',
-    body: '<div class="links"><a href="/products">Browse products</a><a href="/services">Browse services</a></div>',
-  },
-  '/products': {
-    title: 'Browse products',
-    description: 'Sample products for the Bengaluru pilot.',
-    body: '<ul class="cards"><li><h2>Desk lamp</h2><p>Home and lighting</p></li><li><h2>Tool kit</h2><p>Home improvement</p></li></ul>',
-  },
-  '/services': {
-    title: 'Browse services',
-    description: 'Sample local services for the Bengaluru pilot.',
-    body: '<ul class="cards"><li><h2>Appliance setup</h2><p>Home installation</p></li><li><h2>Home cleaning</h2><p>Home care</p></li></ul>',
-  },
+const htmlType = 'text/html; charset=utf-8'
+const jsonType = 'application/json; charset=utf-8'
+const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[character])
+const money = (minor, currency) => new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(minor / 100)
+const date = (value, timezone = 'Asia/Kolkata') => new Intl.DateTimeFormat('en-IN', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: timezone,
+}).format(new Date(value))
+const labels = {
+  paid: 'Payment simulated', packed: 'Packed', shipped: 'Shipped', assigned: 'Assigned',
+  accepted: 'Accepted', arrived: 'Arrived', completed: 'Completed', refunded: 'Refunded',
+  refund_requested: 'Refund requested', paid_out: 'Payout simulated', reconciled: 'Reconciled',
+  pack: 'Mark packed', ship: 'Mark shipped', deliver: 'Confirm delivery',
+  assign: 'Assign professional', accept: 'Accept booking', decline: 'Decline assignment',
+  arrive: 'Record arrival', complete: 'Complete job', cancel: 'Cancel and refund',
+  request_refund: 'Request a refund', approve_refund: 'Approve full refund',
+  payout: 'Simulate payout', reconcile: 'Compare payout with sandbox report',
+  reconciliation_mismatch: 'Payout report mismatch',
 }
 
-function page({ title, description, body }, path) {
-  const nav = [['/', 'Home'], ['/products', 'Products'], ['/services', 'Services']]
-    .map(([url, label]) => `<a href="${url}"${path === url ? ' aria-current="page"' : ''}>${label}</a>`).join('')
+function page(path, session, title, body) {
+  const navigation = [['/', 'Home'], ['/products', 'Shop'], ['/services', 'Book services'],
+    ...(session ? [['/activity', 'Activity'], ['/workspace', 'Workspace']] : [['/sign-in', 'Sign in']])]
+  const nav = navigation.map(([url, label]) => `<a href="${url}"${path === url ? ' aria-current="page"' : ''}>${label}</a>`).join('')
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} | Get It All</title>
-<link rel="stylesheet" href="/style.css"></head><body><header><div class="wrap">
-<a class="brand" href="/">Get It All</a><nav aria-label="Main navigation">${nav}</nav></div></header>
-<main class="wrap"><p class="status">Sandbox · Sample listings only</p><h1>${title}</h1>
-<p class="intro">${description}</p>${body}</main><footer class="wrap">By Core Eye Group</footer></body></html>`
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | Get It All</title>
+<link rel="stylesheet" href="/style.css"></head><body><a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap"><a class="brand" href="/">Get It All</a><nav aria-label="Main navigation">${nav}</nav></div></header>
+<main id="main" class="wrap"><p class="status">Sandbox · Simulated transactions${session ? ' · ' + escape(session.name) : ''}</p>
+<h1>${escape(title)}</h1>${body}</main><footer class="wrap">By Core Eye Group</footer></body></html>`
 }
 
-export function createApp(revision = 'development') {
-  return createServer((request, response) => {
+function form(target, session, controls, label, fields = {}) {
+  const hidden = Object.entries({ ...fields, ...(session ? { csrf: session.csrf } : {}) })
+    .map(([key, value]) => `<input type="hidden" name="${escape(key)}" value="${escape(value)}">`).join('')
+  return `<form method="post" action="${target}">${hidden}${controls}<button>${label}</button></form>`
+}
+
+async function readBody(request, api) {
+  const type = request.headers['content-type']?.split(';')[0]?.trim()
+  if (type !== (api ? 'application/json' : 'application/x-www-form-urlencoded')) {
+    throw new DomainError(415, 'Unsupported request format.')
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size > 8192) throw new DomainError(413, 'Request too large.')
+    chunks.push(chunk)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8')
+  if (!api) return Object.fromEntries(new URLSearchParams(raw))
+  try {
+    const fields = JSON.parse(raw)
+    if (!fields || Array.isArray(fields) || typeof fields !== 'object') throw new Error('Invalid fields')
+    return fields
+  } catch {
+    throw new DomainError(400, 'Expected a JSON object.')
+  }
+}
+
+function checkOrigin(request) {
+  const { origin, host } = request.headers
+  const allowed = typeof host === 'string' && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/.test(host)
+  if (!allowed || (origin && origin !== `http://${host}`) || request.headers['sec-fetch-site'] === 'cross-site') {
+    throw new DomainError(403, 'Open the loopback sandbox directly or through its SSH tunnel.')
+  }
+}
+
+function hasAccessCode(input, configured) {
+  if (!configured || configured.length < 24 || typeof input !== 'string') return false
+  const supplied = Buffer.from(input)
+  const expected = Buffer.from(configured)
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+}
+
+function transactionList(rows) {
+  if (!rows.length) return '<p>No transactions yet.</p>'
+  return `<ul class="cards">${rows.map(row => `<li><h2><a href="/activity/${row.id}">${escape(row.description)}</a></h2>
+    <p>${escape(row.zone)} · ${escape(labels[row.state])}</p><p>${money(row.amount, row.currency)}</p></li>`).join('')}</ul>`
+}
+
+export function createApp(revision = 'development', options = {}) {
+  const accessEnabled = typeof options.accessCode === 'string' && options.accessCode.length >= 24
+  const store = createStore(options.dbPath ?? ':memory:', accessEnabled ? options.accessCode : randomUUID())
+  const signInAttempts = new Map()
+  const app = createServer(async (request, response) => {
+    const requestId = randomUUID()
+    response.setHeader('X-Request-Id', requestId)
     response.setHeader('X-Content-Type-Options', 'nosniff')
-    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    response.setHeader('Referrer-Policy', 'no-referrer')
+    response.setHeader('X-Robots-Tag', 'noindex, nofollow')
     response.setHeader('Cache-Control', 'no-store')
-    const send = (status, type, body) => {
+    const send = (status, type, content) => {
       response.writeHead(status, { 'Content-Type': type })
-      response.end(request.method === 'HEAD' ? undefined : body)
+      response.end(request.method === 'HEAD' ? undefined : content)
     }
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      response.setHeader('Allow', 'GET, HEAD')
-      return send(405, 'text/plain; charset=utf-8', 'Method not allowed')
+    const json = (status, data) => send(status, jsonType, JSON.stringify(data))
+    const redirect = location => { response.writeHead(303, { Location: location }); response.end() }
+    const url = request.url.startsWith('/') && !request.url.startsWith('//')
+      ? URL.parse('http://localhost' + request.url) : null
+    if (!url) return json(400, { error: 'Invalid request target.', requestId })
+    const path = url.pathname
+    const api = path.startsWith('/api/v1/')
+    const route = api ? path.slice(7) : path
+    const cookie = request.headers.cookie?.match(/(?:^|;\s*)getitall_session=([a-f0-9]{64})(?:;|$)/)?.[1]
+    let session
+    const render = (status, title, body) => send(status, htmlType, page(path, session, title, body))
+    try {
+      checkOrigin(request)
+      session = accessEnabled && cookie ? store.session(cookie) : undefined
+      let actor = session?.actor_id
+      const details = route.match(/^\/activity\/([a-f0-9-]{36})$/)?.[1]
+      const offerId = route.match(/^\/listing\/([a-z0-9-]{1,50})$/)?.[1]
+
+      if (request.method === 'POST') {
+        const signIn = route === '/sign-in'
+        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action'].includes(route)
+        if (!allowed) {
+          response.setHeader('Allow', 'GET, HEAD')
+          throw new DomainError(405, 'Method not allowed.')
+        }
+        const fields = await readBody(request, api)
+        if (signIn) {
+          if (!accessEnabled) throw new DomainError(503, 'Sandbox sign-in is disabled. Configure the local access code.')
+          const now = Date.now()
+          const bucket = request.socket.remoteAddress
+          let window = signInAttempts.get(bucket)
+          if (!window || now >= window.until) {
+            window = { attempts: 0, until: now + 60000 }
+            signInAttempts.set(bucket, window)
+          }
+          if (window.attempts >= 10) throw new DomainError(429, 'Too many attempts. Try again in a minute.')
+          if (typeof fields.actor !== 'string' || !hasAccessCode(fields.code, options.accessCode)) {
+            window.attempts += 1
+            throw new DomainError(401, 'Sandbox sign-in failed.')
+          }
+          const next = store.signIn(fields.actor)
+          if (cookie) store.signOut(cookie)
+          response.setHeader('Set-Cookie', `getitall_session=${next}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`)
+          return api ? json(200, { actor: fields.actor, csrf: store.session(next).csrf }) : redirect('/workspace')
+        }
+
+        session = accessEnabled && cookie ? store.session(cookie) : undefined
+        actor = session?.actor_id
+        if (!session) throw new DomainError(401, 'Sign in to continue.')
+        if (session.csrf !== (api ? request.headers['x-csrf-token'] : fields.csrf)) {
+          throw new DomainError(403, 'Refresh the page and retry the action.')
+        }
+        for (const value of Object.values(fields)) {
+          if (typeof value !== 'string') throw new DomainError(400, 'All command fields must be strings.')
+        }
+        if (route === '/sign-out') {
+          store.signOut(cookie)
+          response.setHeader('Set-Cookie', 'getitall_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
+          return api ? json(200, { signedOut: true }) : redirect('/')
+        }
+        if (route === '/checkout') {
+          const id = store.checkout(actor, fields)
+          return api ? json(200, { id }) : redirect('/activity/' + id)
+        }
+        if (route === '/city') {
+          store.setCity(actor, fields.city ?? '', fields.enabled)
+          return api ? json(200, { city: fields.city, enabled: fields.enabled === '1' }) : redirect('/workspace')
+        }
+        if (!/^[a-f0-9-]{36}$/.test(fields.id)) throw new DomainError(400, 'Invalid transaction reference.')
+        const matched = store.transition(actor, fields.id, fields.action, fields)
+        if (!matched) throw new DomainError(409, 'Payout report does not match. The transaction remains open.')
+        return api ? json(200, { id: fields.id }) : redirect('/activity/' + fields.id)
+      }
+
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        response.setHeader('Allow', 'GET, HEAD')
+        throw new DomainError(405, 'Method not allowed.')
+      }
+      if (route === '/health') {
+        store.db.prepare('SELECT 1 FROM city LIMIT 1').get()
+        return json(200, { project: 'getitall', status: 'ok', mode: 'sandbox', version, revision })
+      }
+      if (path === '/style.css') return send(200, 'text/css; charset=utf-8', css)
+      if (path === '/') return render(200, 'Shop products. Book local services.',
+        '<p class="intro">Find products and home services in your city. Try a purchase or booking with simulated payment.</p>' +
+        '<div class="links"><a href="/products">Browse products</a><a href="/services">Browse services</a></div>')
+      if (route === '/sign-in') {
+        const enabled = accessEnabled
+        if (api) return json(200, { enabled, actors: enabled ? store.actors() : [] })
+        const actors = store.actors().map(item => `<option value="${item.id}">${escape(item.name)}</option>`).join('')
+        return render(200, 'Sandbox sign-in', enabled
+          ? form('/sign-in', null, `<label>Demo account<select name="actor">${actors}</select></label>
+            <label>Sandbox access code<input required name="code" type="password" autocomplete="current-password"></label>`, 'Sign in')
+          : '<p>Sandbox sign-in is disabled. Ask the sandbox operator to enable access.</p>')
+      }
+      if (route === '/products' || route === '/services') {
+        const kind = route === '/products' ? 'product' : 'service'
+        const cities = store.cities()
+        const city = url.searchParams.get('city') || cities.find(item => item.enabled)?.id || cities[0].id
+        const selected = cities.find(item => item.id === city)
+        if (!selected) throw new DomainError(404, 'City not found.')
+        const rows = store.catalog(city, kind)
+        if (api) return json(200, { city: selected, listings: rows })
+        const options = cities.map(item => `<option value="${item.id}"${city === item.id ? ' selected' : ''}>${escape(item.name)}</option>`).join('')
+        const cards = rows.map(item => `<li><h2><a href="/listing/${item.id}">${escape(item.name)}</a></h2>
+          <p>${escape(item.partner)} · ${escape(item.zone)}</p><p><strong>${money(item.price, item.currency)}</strong>
+          · ${item.available ? (kind === 'product' ? 'In stock' : 'Available') : 'Unavailable'}</p></li>`).join('')
+        return render(200, kind === 'product' ? 'Browse products' : 'Browse services',
+          `<form method="get" action="${path}"><label>City<select name="city">${options}</select></label><button>Show listings</button></form>
+          ${cards ? '<ul class="cards">' + cards + '</ul>' : '<p>No listings available in this city.</p>'}`)
+      }
+      if (offerId) {
+        const item = store.listing(offerId)
+        if (!item) throw new DomainError(404, 'Listing unavailable.')
+        if (api) return json(200, item)
+        const details = `<p class="intro">${escape(item.description)}</p><dl><dt>Partner</dt><dd>${escape(item.partner)}</dd>
+          <dt>Coverage</dt><dd>${escape(item.zone)}</dd><dt>Total</dt><dd>${money(item.price, item.currency)}</dd>
+          ${item.slot_start ? `<dt>Appointment</dt><dd>${date(item.slot_start, item.timezone)} to ${date(item.slot_end, item.timezone)}</dd>` : ''}</dl>`
+        const checkout = form('/checkout', session,
+          `<label>Confirm your zone<select name="zone" required><option value="">Choose a zone</option><option>${escape(item.zone)}</option></select></label>`,
+          item.kind === 'product' ? 'Buy with simulated payment' : 'Book with simulated payment',
+          { listing: item.id, expectedPrice: item.price, key: randomUUID() })
+        return render(200, item.name, details + (!item.available ? '<p>Currently unavailable.</p>'
+          : session ? checkout : '<p><a href="/sign-in">Sign in to continue</a></p>'))
+      }
+      if (details || route === '/activity' || route === '/workspace') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        if (details) {
+          const record = store.details(actor, details)
+          if (api) return json(200, record)
+          const { sale, timeline, actions, journal, report } = record
+          const list = timeline.map(entry => `<li>${escape(labels[entry.action] ?? entry.action)} · ${date(entry.recorded_at.replace(' ', 'T') + 'Z')}</li>`).join('')
+          const commands = actions.map(action => {
+            let control = ''
+            if (action === 'assign') {
+              const people = store.eligibleProviders(sale).map(person => `<option value="${escape(person.id)}">${escape(person.name)}</option>`).join('')
+              control = `<label>Professional<select required name="assignee"><option value="">Choose a professional</option>${people}</select></label>`
+            }
+            if (action === 'complete' || action === 'deliver') {
+              control = '<label>Synthetic completion evidence<input required name="note" minlength="3" maxlength="250"></label>'
+            }
+            return form('/action', session, control, labels[action], { id: sale.id, action })
+          }).join('')
+          const ledger = journal.map(line => `<li>${escape(line.action)} · ${escape(line.debit)} → ${escape(line.credit)} · ${money(line.minor, sale.currency)}</li>`).join('')
+          return render(200, sale.description, `<p><strong>${escape(sale.state === 'paid' && sale.kind === 'service' ? 'Awaiting assignment' : labels[sale.state])}</strong>
+            · ${money(sale.amount, sale.currency)} · ${escape(sale.zone)}</p>
+            ${sale.completion_note ? `<p>Completion evidence: ${escape(sale.completion_note)}</p>` : ''}
+            <section><h2>Timeline</h2><ol>${list}</ol></section>
+            ${commands ? '<section><h2>Available actions</h2>' + commands + '</section>' : ''}
+            ${ledger ? '<section><h2>Sandbox journal</h2><ul>' + ledger + '</ul>' +
+              (report ? `<p>Sandbox report · ${escape(report.provider_ref)} · ${money(report.amount, sale.currency)}</p>` : '') + '</section>' : ''}`)
+        }
+        const rows = store.transactions(actor, route === '/activity')
+        const cities = route === '/workspace' ? store.cityScope(actor) : []
+        const roles = store.roles(actor)
+        const cityHistory = route === '/workspace' ? store.cityHistory(actor) : []
+        if (api) return json(200, { transactions: rows.map(({ request_key, ...row }) => row), cities, roles, cityHistory })
+        const cityControls = cities.map(city => form('/city', session, `<p>${escape(city.name)} · ${city.enabled ? 'Open' : 'Paused'}</p>`,
+          city.enabled ? 'Pause new transactions' : 'Open sandbox intake', { city: city.id, enabled: city.enabled ? '0' : '1' })).join('')
+        const history = cityHistory.map(entry => `<li>${escape(entry.city)} ·
+          ${entry.action === 'city_enabled' ? 'Opened' : 'Paused'} · ${date(entry.recorded_at.replace(' ', 'T') + 'Z')}</li>`).join('')
+        const workspaceTitles = { customer: 'Customer workspace', operator: 'City operations', finance: 'Finance workspace',
+          seller: 'Seller fulfillment', provider: 'Service jobs' }
+        const title = route === '/activity' ? 'Activity' : roles.length === 1 ? workspaceTitles[roles[0]] : 'Workspace'
+        return render(200, title, transactionList(rows) +
+          (cityControls ? '<section><h2>City intake</h2>' + cityControls + '</section>' : '') +
+          (history ? '<section><h2>City history</h2><ol>' + history + '</ol></section>' : '') +
+          (route === '/workspace' ? form('/sign-out', session, '', 'Sign out') : ''))
+      }
+      throw new DomainError(404, 'Page not found.')
+    } catch (error) {
+      const status = error instanceof DomainError ? error.status : 500
+      if (status === 500) console.error(JSON.stringify({ requestId, event: 'request_failed', code: error.code ?? 'internal' }))
+      const message = status === 500 ? 'The sandbox could not complete this request.' : error.message
+      if (api) return json(status, { error: message, requestId })
+      return render(status, message, status === 401 ? '<p><a href="/sign-in">Open sign-in</a></p>'
+        : '<p><a href="/">Back to home</a> · <a href="/activity">Activity</a></p>')
     }
-    const path = request.url.split('?', 1)[0]
-    if (path === '/health') {
-      return send(200, 'application/json; charset=utf-8',
-        JSON.stringify({ project: 'getitall', status: 'ok', mode: 'sandbox', version, revision }))
-    }
-    if (path === '/style.css') return send(200, 'text/css; charset=utf-8', css)
-    if (Object.hasOwn(sections, path)) return send(200, 'text/html; charset=utf-8', page(sections[path], path))
-    return send(404, 'text/html; charset=utf-8', page({
-      title: 'Page not found',
-      description: 'Return to the marketplace to keep browsing.',
-      body: '<div class="links"><a href="/">Back to home</a></div>',
-    }, path))
   })
+  app.on('close', () => store.db.close())
+  return app
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -67,9 +294,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid GETITALL_PORT')
   let revision = 'development'
   try {
-    revision = readFileSync(revisionUrl, 'utf8').trim()
+    revision = readFileSync(new URL('./REVISION', import.meta.url), 'utf8').trim()
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
-  createApp(revision).listen(port, '127.0.0.1')
+  const directory = process.env.STATE_DIRECTORY || '.marketplace'
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  createApp(revision, { dbPath: join(directory, 'sandbox.sqlite'), accessCode: process.env.GETITALL_ACCESS_CODE })
+    .listen(port, '127.0.0.1')
 }

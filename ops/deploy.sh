@@ -56,12 +56,7 @@ if [[ ! -x "$runtime/bin/node" ]]; then
 fi
 
 if [[ ! -d "$release" ]]; then
-  install -d -m 0755 "$work/release"
-  install -m 0644 "$checkout/VERSION" "$checkout/app.mjs" "$checkout/style.css" "$checkout/ops/getitall.service" "$work/release/"
-  printf '%s\n' "$revision" > "$work/release/REVISION"
-  printf '#!/bin/sh\nexec "%s/bin/node" "%s/app.mjs"\n' "$runtime" "$release" > "$work/release/start"
-  chmod 0755 "$work/release/start"
-  "$runtime/bin/node" --check "$work/release/app.mjs"
+  bash "$checkout/ops/package.sh" "$checkout" "$work/release" "$release" "$runtime/bin/node" "$revision"
   mv -T "$work/release" "$release"
 fi
 

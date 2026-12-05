@@ -1,0 +1,41 @@
+import { backup, DatabaseSync } from 'node:sqlite'
+import { chmodSync, linkSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+
+import { dirname, join, resolve } from 'node:path'
+
+const [, , mode, source, target, ...extra] = process.argv
+if (!['snapshot', 'restore'].includes(mode) || !source || !target || extra.length) {
+  console.error('Usage: node backup.mjs snapshot|restore SOURCE.sqlite NEW_TARGET.sqlite')
+  process.exit(2)
+}
+
+const db = new DatabaseSync(realpathSync(source), { readOnly: true })
+let staging
+try {
+  if (db.prepare('PRAGMA user_version').get().user_version !== 1) throw new Error('Invalid source schema')
+  staging = mkdtempSync(join(dirname(resolve(target)), '.getitall-backup-'))
+  const candidate = join(staging, 'copy.sqlite')
+  await backup(db, candidate)
+  chmodSync(candidate, 0o600)
+  const copy = new DatabaseSync(candidate)
+  let receipt
+  try {
+    if (copy.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' ||
+        copy.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database check failed')
+    if (mode === 'restore') copy.exec('DELETE FROM session')
+    receipt = {
+      mode,
+      integrity: 'ok',
+      sales: copy.prepare('SELECT count(*) AS total FROM sale').get().total,
+      audit: copy.prepare('SELECT count(*) AS total FROM audit').get().total,
+      journal: copy.prepare('SELECT count(*) AS total FROM journal').get().total,
+    }
+  } finally {
+    copy.close()
+  }
+  linkSync(candidate, target)
+  console.log(JSON.stringify(receipt))
+} finally {
+  db.close()
+  if (staging) rmSync(staging, { recursive: true, force: true })
+}

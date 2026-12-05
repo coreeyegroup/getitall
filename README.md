@@ -1,44 +1,87 @@
 # Get It All
 
-Get It All is a Core Eye Group marketplace for buying products and booking local services. The first release is a loopback-only Ubuntu sandbox with a home page, sample product and service lists, and a release health endpoint. Bengaluru is an illustrative seed location for this release.
+Get It All is a Core Eye Group marketplace for physical products and local services. This release runs a loopback-only sandbox with synthetic listings, users, orders, bookings and money movements.
 
-## Project blueprint
+[Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
-[Phase 0](docs/phase-0/README.md) covers architecture, workflow contracts, the implementation sequence and launch decisions.
+## Phase 1 release
 
-## Ubuntu first install
+| Blueprint item | Sandbox outcome |
+|---|---|
+| P1-01 · Runtime and fixtures | Build artifacts, SQLite initialization and seed data, revision health, CI, and persistent startup with Node 24.22.3. |
+| P1-02 · Identity and scope | Expiring sessions; role, city and partner restrictions; filtered discovery; scoped views and audited actions. |
+| P1-03 · Product | Single-unit checkout, seller packing, shipment and delivery, then payout and report comparison. |
+| P1-04 · Service | Capacity-aware checkout, assisted assignment, professional acceptance, arrival and completion, then payout and report comparison. |
+| P1-05 · Recovery and city isolation | Scoped Mysuru opening and Bengaluru pause, no new intake while paused, ongoing transaction visibility, and live snapshot to separate restore. |
 
-On Ubuntu 22.04 or 24.04 with Git, systemd and sudo access, use your normal repository user. The existing `~/getitall` directory should be empty or a checkout on `main` of this repository.
+Run `node --test` to execute both HTML form flows and their JSON contracts, scope and contention checks, a payout mismatch case, and restore and packaged restart drills. This suite exercises the deployed launcher locally. Ubuntu activation and browser rendering are separate smoke checks.
 
-```bash
-cd ~/getitall && { test -d .git || git clone --branch main https://github.com/coreeyegroup/getitall.git .; } && git pull --ff-only origin main && bash ./getitall install
-```
+## Local sandbox
 
-The installer provisions a checksum-verified project-local Node runtime and starts `getitall.service` on `127.0.0.1:18981`. Missing downloader dependencies come from the configured Ubuntu package repositories. The sandbox uses its own `/opt/getitall` directory and systemd service. It requires no database, credentials, DNS changes, or Caddy configuration.
-
-## Ubuntu update
-
-```bash
-cd ~/getitall && bash ./getitall update
-```
-
-The command fetches `origin/main` and advances only by fast-forward. It stages the exact Git revision, activates it, and verifies that the running process reports that revision. A failed activation restores and checks the previous running release where one exists. The Git checkout stays at the fetched revision so the command can retry it or fetch a corrected revision.
-
-Verify from Ubuntu:
+Use Node.js 24.22.3. From the project directory, start the server with a temporary access code supplied by your shell. Use a random code of at least 24 characters that is unique to this sandbox.
 
 ```bash
-curl --noproxy '*' -fsS http://127.0.0.1:18981/health
-systemctl is-active getitall.service
+read -rsp 'Sandbox access code: ' GETITALL_ACCESS_CODE
+printf '\n'
+GETITALL_ACCESS_CODE="$GETITALL_ACCESS_CODE" node app.mjs
 ```
 
-To see the sandbox from a workstation, create an SSH tunnel using the same SSH destination you normally use for core-node. For example, if core-node is configured in SSH:
+Open http://127.0.0.1:18981 in your local browser. The app stores state under `.marketplace/`. Choose a different private directory using `STATE_DIRECTORY` for a fresh dataset or recovery drill. Set `GETITALL_PORT` to run another isolated instance. Without a configured code, guests can browse and sign-in is disabled. Rotating to a new code requires a fresh session. The shared code gives a tester access to **all synthetic roles**. Keep the sandbox on loopback and use synthetic data or evidence.
+
+### Run a pilot-day walkthrough
+
+| Step | Entry and action | Expected result |
+|---|---|---|
+| Buy | Sign in as Asha → Shop → Desk lamp → Indiranagar → Buy with simulated payment | Activity shows one order with a simulated payment. The initial lamp stock is one. |
+| Deliver | Sign in as Meera → Workspace → Desk lamp → Mark packed → Mark shipped → Confirm delivery with synthetic evidence | Both customer and seller see Completed. Ravi cannot access this seller's record. |
+| Settle | Sign in as Kiran → Workspace → Desk lamp → Simulate payout → Compare payout with sandbox report | State is Reconciled. On ₹1,499 of simulated collection, the fee is ₹149.90 and the simulated payout ₹1,349.10. |
+| Book | As Asha, Book services → Appliance setup → confirm zone and simulated payment | Activity shows Awaiting assignment. A competing checkout for the same slot is rejected. |
+| Execute | As Ishan, assign Neha. Switch to Neha and accept, record arrival, then enter synthetic completion evidence. | Activity shows Completed. Declining an assignment returns it to the operator for another assignment. |
+| Close | As Kiran, simulate and reconcile the service payout. Alternatively, before payout, submit a full refund request as Asha and approve as Kiran. | Reconciled or Refunded appears in the customer timeline. A pending refund blocks payout. |
+| Open/pause | As Riya, open Mysuru. In Shop, select Mysuru. As Ishan, pause Bengaluru intake with an in-flight test transaction. | Only city-scoped operators can change intake. Open records remain actionable after a pause. |
+
+The seeded appointment start times are two days after database initialization. For a repeat walkthrough after they expire, start a separate instance with a fresh state directory.
+
+### Verify and recover
 
 ```bash
-ssh -N -L 18981:127.0.0.1:18981 coreeye@core-node
+node --test
+bash -n getitall
+bash -n ops/deploy.sh
+bash -n ops/package.sh
+node backup.mjs snapshot .marketplace/sandbox.sqlite /path/to/new/snapshot.sqlite
+node backup.mjs restore /path/to/new/snapshot.sqlite /path/to/new/recovery/sandbox.sqlite
 ```
 
-Open http://localhost:18981. The sample lists support browsing. Identity, database-backed catalog and booking, checkout, partner dashboards, and public HTTPS are later milestones.
+Create the destination directory first and restrict its permissions. Both commands require a new output file and verify schema, SQLite integrity and foreign keys. Compare the receipt counts with the source. To verify recovery, point a second server at the recovery directory, choose a separate port, sign in with a fresh session, and advance a synthetic in-flight record. Confirm the original sandbox remains at its earlier state. Any existing sessions are cleared from restored copies.
 
-## Development
+For a failed checkout, refresh the listing to see new price, coverage or availability. An HTTP retry of the same checkout with the original idempotency key returns the same transaction ID. When reconciliation reports a mismatch, finance leaves the transaction in Payout simulated and compares the recorded report against the journal. Keep the auditor's trace and reproduce any adjustment in an isolated copy. There is no external transfer or automatic corrective payout.
 
-Run `node app.mjs` to start the sandbox under Node 24. Run `node --test` to verify HTTP behavior and `bash -n getitall && bash -n ops/deploy.sh` to check the deployment scripts. Run public deployment through a separate approved release.
+## Ubuntu sandbox install and update
+
+On Ubuntu 22.04 or 24.04, use your normal repository user and an explicitly approved revision. The first install requires an empty `~/getitall` directory or the correct checkout on `main`.
+
+```bash
+cd ~/getitall
+test -d .git || git clone --branch main https://github.com/coreeyegroup/getitall.git .
+bash ./getitall install
+```
+
+For subsequent updates use `bash ./getitall update` from the checkout. The command advances `main` only by fast-forward and activates the exact fetched revision. Failed health checks trigger a rollback to the previous running release when available. Take an approved snapshot before updating a running sandbox if you need to retain its records.
+
+The sandbox runs as `getitall.service` on `127.0.0.1:18981` with a private systemd state directory. Set the optional access code **before** you update to enable the demo accounts at startup.
+
+```bash
+sudo install -d -m 0755 /etc/getitall
+if ! sudo test -e /etc/getitall/sandbox.env; then
+  sudo bash -c 'umask 077; set -o noclobber; : > /etc/getitall/sandbox.env'
+fi
+sudo chmod 0600 /etc/getitall/sandbox.env
+sudoedit /etc/getitall/sandbox.env
+```
+
+In the editor add `GETITALL_ACCESS_CODE=` followed by a private random value of at least 24 characters. Keep the value out of Git, shell history and support output. If you change it after installation, apply the change with `sudo systemctl restart getitall.service`.
+
+Verify the running release with `systemctl is-active getitall.service` and `curl --noproxy '*' -fsS http://127.0.0.1:18981/health`. Compare the health response's `revision` with `git rev-parse HEAD`. For remote access, tunnel with `ssh -N -L 18981:127.0.0.1:18981 coreeye@core-node` and browse to http://localhost:18981.
+
+If activation fails, check `journalctl -u getitall.service -n 50 --no-pager` and verify the revision serving `/health`. The running service can roll back to the previous release while the checkout retains the new revision for diagnosis. Preserve the sandbox database and use the restore drill to inspect or replay test work in isolation.

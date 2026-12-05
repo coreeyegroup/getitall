@@ -18,3 +18,15 @@ h1{font-size:clamp(2rem,6vw,4rem);letter-spacing:-.04em;line-height:1.08;margin:
 .cards li{background:#fff;border:1px solid #d6e2da;border-radius:.6rem;padding:1rem}
 .cards h2,.cards p{margin:.25rem 0}
 footer{padding-block:1.25rem;border-top:1px solid #d6e2da;color:#415b4c}
+.skip{position:absolute;top:.5rem;left:.5rem;padding:.5rem;background:white;transform:translateY(-200%)}
+.skip:focus{transform:none}
+form{display:flex;flex-wrap:wrap;align-items:end;gap:.75rem;margin:1rem 0}
+label{display:grid;gap:.25rem;max-width:100%}
+input,select,button{font:inherit;border:1px solid #597a6a;border-radius:.45rem;padding:.5rem .65rem;max-width:100%}
+button{background:#14533e;color:#fff;cursor:pointer;font-weight:650}
+section{border-top:1px solid #d6e2da;margin-top:1.25rem}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}
+dt{font-weight:700}
+dd{margin:0}
+li{overflow-wrap:anywhere}
+@media(max-width:30rem){dl{grid-template-columns:1fr}dd{margin-bottom:.5rem}}

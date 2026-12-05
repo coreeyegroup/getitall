@@ -1,0 +1,16 @@
+name: Sandbox checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: node --test
+      - run: bash -n getitall && bash -n ops/deploy.sh && bash -n ops/package.sh

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+checkout="$1"
+stage="$2"
+release="$3"
+node="$4"
+revision="$5"
+
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid release revision.' >&2; exit 1; }
+mkdir -- "$stage"
+install -d -m 0755 "$stage/db"
+install -m 0644 "$checkout/VERSION" "$checkout/app.mjs" "$checkout/store.mjs" \
+  "$checkout/backup.mjs" "$checkout/style.css" "$checkout/ops/getitall.service" "$stage/"
+install -m 0644 "$checkout/db/001-foundation.sql" "$stage/db/"
+printf '%s\n' "$revision" > "$stage/REVISION"
+printf '#!/bin/bash\nexec %q %q\n' "$node" "$release/app.mjs" > "$stage/start"
+chmod 0755 "$stage/start"
+"$node" --check "$stage/app.mjs"
+"$node" --check "$stage/store.mjs"
+"$node" --check "$stage/backup.mjs"
