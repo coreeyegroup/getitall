@@ -49,6 +49,14 @@ export function createSettings({ get, all, run, transaction, fail, now, catalogu
     return Number(value)
   }
 
+  // Revoking matches the stored role only, so a role stays removable after its organisation lost the capability.
+  function revokeShape(fields) {
+    const role = fields.role ?? ''
+    const shape = SETTINGS_ROLES[role]
+    if (!shape) fail(400, 'Choose a role.')
+    return { role, shape, person: fields.person ?? '', city: shape.city ? fields.city ?? '' : '', org: shape.org ? fields.org ?? '' : '' }
+  }
+
   function grantShape(fields) {
     const role = fields.role ?? ''
     const shape = SETTINGS_ROLES[role]
@@ -127,7 +135,7 @@ export function createSettings({ get, all, run, transaction, fail, now, catalogu
       audit(actor, 'grant_role', person, { role, city, org })
     },
     revoke_role(actor, fields) {
-      const { role, shape, person, city, org } = grantShape(fields)
+      const { role, shape, person, city, org } = revokeShape(fields)
       let changed
       if (role === 'supplier') changed = run('DELETE FROM supplier_member WHERE actor_id=? AND org_id=?', person, org).changes
       else if (role === 'platform_admin') {

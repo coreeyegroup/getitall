@@ -178,10 +178,29 @@ test('platform settings: only admins change them; roles open draft reviews; ever
   await result(settings(admin, 'grant_role', { person: 'kaveri-owner', role: 'provider', city: 'bengaluru', org: 'kaveri' }))
   await result(settings(admin, 'revoke_role', { person: 'admin', role: 'platform_admin' }), 409)
 
+  // A role stays removable after its organisation loses the capability.
+  await result(settings(admin, 'set_capability', { org: 'kaveri', capability: 'service', enabled: '0' }))
+  await result(settings(admin, 'revoke_role', { person: 'kaveri-owner', role: 'provider', city: 'bengaluru', org: 'kaveri' }))
+  await result(settings(admin, 'set_capability', { org: 'kaveri', capability: 'service', enabled: '1' }))
+  await result(settings(admin, 'grant_role', { person: 'kaveri-owner', role: 'provider', city: 'bengaluru', org: 'kaveri' }))
+
+  // A service-only organisation becomes visible once the operator approves its first professional.
+  await result(settings(admin, 'create_org', { id: 'swift', name: 'Swift Home Care', service: '1' }))
+  await result(settings(admin, 'create_person', { id: 'swift-pro', name: 'Sana · Service professional' }))
+  await result(settings(admin, 'grant_role', { person: 'swift-pro', role: 'provider', city: 'bengaluru', org: 'swift' }))
+  const pro = await login('swift-pro')
+  await result(command('/service-action', pro, 'apply_provider', { city: 'bengaluru', org: 'swift', note: 'Synthetic profile' }))
+  let swift = (await result(admin('/settings'))).organisations.find(item => item.id === 'swift')
+  assert.equal(swift.approved, 0)
+  await result(command('/service-action', operator, 'review_provider', { city: 'bengaluru', org: 'swift', provider: 'swift-pro', decision: 'approved' }))
+  swift = (await result(admin('/settings'))).organisations.find(item => item.id === 'swift')
+  assert.equal(swift.approved, 1)
+
   const record = await result(admin('/settings'))
   assert.deepEqual(record.people.find(item => item.id === 'kaveri-owner').roles.map(item => item.role).sort(), ['distributor', 'provider'])
   assert.deepEqual(record.history.map(item => item.action).reverse(), ['create_org', 'create_person', 'grant_role', 'grant_role',
-    'revoke_role', 'add_category', 'add_category', 'deactivate_category', 'add_capability', 'grant_role'])
+    'revoke_role', 'add_category', 'add_category', 'deactivate_category', 'add_capability', 'grant_role',
+    'remove_capability', 'revoke_role', 'add_capability', 'grant_role', 'create_org', 'create_person', 'grant_role'])
   assert.ok(record.organisations.find(item => item.id === 'kaveri').capabilities.includes('service'))
 
   // Supplier-only people land on their workspace; the settings screen renders for admins.
@@ -196,16 +215,19 @@ test('0.10.0 schema: audit is append-only and the database refuses unauthorised 
   const store = createStore(':memory:', 'k'.repeat(32))
   t.after(() => store.db.close())
   const db = store.db
-  assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_info('sku_offer')").get().n, 3)
-  db.prepare("INSERT INTO settings_event(actor_id,action,subject,detail,created_ms) VALUES ('admin','x','y','{}',0)").run()
+    db.prepare("INSERT INTO settings_event(actor_id,action,subject,detail,created_ms) VALUES ('admin','x','y','{}',0)").run()
   assert.throws(() => db.prepare('DELETE FROM settings_event').run(), /append-only/)
   db.prepare("INSERT INTO supplier_event(org_id,actor_id,action,detail,created_ms) VALUES ('brightlite','supplier','x','y',0)").run()
   assert.throws(() => db.prepare('UPDATE supplier_event SET action=?').run('z'), /append-only/)
-  // 0.9.0 writes sku_offer positionally (listing, sku, city): the rebuilt table still accepts that shape.
+  // sku_offer is untouched (0.9.0 shape and rules); other organisations' products go to distributor_offer.
   db.prepare("INSERT INTO listing VALUES ('west-bulb','product','bengaluru','west','Bulb','x',100,1,1,NULL,NULL)").run()
-  assert.throws(() => db.prepare("INSERT INTO sku_offer VALUES ('west-bulb','brightlite-led-warm','bengaluru')").run(), /authorised distributor/)
+  assert.throws(() => db.prepare("INSERT INTO sku_offer VALUES ('west-bulb','brightlite-led-warm','bengaluru')").run(), /SKU offer/)
+  assert.throws(() => db.prepare("INSERT INTO distributor_offer VALUES ('west-bulb','brightlite-led-warm','bengaluru','west')").run(), /authorised/)
   db.prepare("INSERT INTO listing VALUES ('supply-bulb','product','bengaluru','supply','Bulb','x',100,1,1,NULL,NULL)").run()
   db.prepare("INSERT INTO listing VALUES ('supply-bulb-2','product','bengaluru','supply','Bulb','x',100,1,1,NULL,NULL)").run()
-  db.prepare("INSERT INTO sku_offer VALUES ('supply-bulb','brightlite-led-warm','bengaluru')").run()
-  assert.throws(() => db.prepare("INSERT INTO sku_offer VALUES ('supply-bulb-2','brightlite-led-warm','bengaluru')").run(), /already offers/)
+  db.prepare("INSERT INTO distributor_offer VALUES ('supply-bulb','brightlite-led-warm','bengaluru','supply')").run()
+  assert.throws(() => db.prepare("INSERT INTO distributor_offer VALUES ('supply-bulb-2','brightlite-led-warm','bengaluru','supply')").run(), /UNIQUE/)
+  assert.throws(() => db.prepare("UPDATE distributor_offer SET city_id='mysuru'").run(), /fixed/)
+  const schema = db.prepare("SELECT sql FROM sqlite_schema WHERE name='sku_offer'").get().sql
+  assert.match(schema, /UNIQUE \(sku_id, city_id\)/)
 })

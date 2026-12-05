@@ -1,6 +1,5 @@
 -- 010 · Suppliers, shared products across distributors, and platform settings (DEC-10, DEC-11, DEC-12).
--- Rollback-safe (DEC-4): new tables only, plus a rebuild of sku_offer (a 0.9.0 table) with the same three columns, so
--- 0.9.0's positional INSERT still works. 0.8.0 never reads any of these tables.
+-- Rollback-safe (DEC-4): new tables, indexes, triggers and seed rows only. Older releases never read these tables.
 
 -- What an organisation may do on the platform. One organisation may hold several capabilities.
 CREATE TABLE organization_capability (
@@ -60,28 +59,25 @@ CREATE TABLE settings_command (
   PRIMARY KEY (actor_id, id)
 ) STRICT;
 
--- Several distributors may now offer the same SKU in one city (one offer per distributor). The listing's organisation
--- is the distributor; it must own the product or be authorised by the product's supplier.
-CREATE TABLE sku_offer_next (
+-- Several distributors may offer the same supplier SKU in one city, one offer each (DEC-11). Additive (DEC-4):
+-- sku_offer keeps the owner's own offers exactly as 0.9.0 wrote them; offers by an authorised distributor of another
+-- organisation's product live here. The listing's organisation is the distributor.
+CREATE TABLE distributor_offer (
   listing_id TEXT PRIMARY KEY REFERENCES listing(id),
   sku_id TEXT NOT NULL REFERENCES sku(id),
-  city_id TEXT NOT NULL REFERENCES city(id)
+  city_id TEXT NOT NULL REFERENCES city(id),
+  org_id TEXT NOT NULL REFERENCES organization(id),
+  UNIQUE (sku_id, city_id, org_id)
 ) STRICT;
-INSERT INTO sku_offer_next SELECT listing_id, sku_id, city_id FROM sku_offer;
-DROP TABLE sku_offer;
-ALTER TABLE sku_offer_next RENAME TO sku_offer;
-CREATE INDEX sku_offer_sku_city ON sku_offer(sku_id, city_id);
-CREATE TRIGGER sku_offer_matches_listing BEFORE INSERT ON sku_offer
+CREATE INDEX distributor_offer_sku_city ON distributor_offer(sku_id, city_id);
+CREATE TRIGGER distributor_offer_authorised BEFORE INSERT ON distributor_offer
 WHEN NOT EXISTS (
   SELECT 1 FROM listing l JOIN sku k ON k.id=NEW.sku_id JOIN catalogue_product p ON p.id=k.product_id
-  WHERE l.id=NEW.listing_id AND l.kind='product' AND l.city_id=NEW.city_id AND (l.org_id=p.org_id OR EXISTS (
-    SELECT 1 FROM supplier_authorisation a WHERE a.supplier_org=p.org_id AND a.distributor_org=l.org_id AND a.state='active')))
-BEGIN SELECT RAISE(ABORT,'A SKU offer must be a product listing in the same city by the product owner or an authorised distributor'); END;
-CREATE TRIGGER sku_offer_one_per_distributor BEFORE INSERT ON sku_offer
-WHEN EXISTS (
-  SELECT 1 FROM sku_offer o JOIN listing l ON l.id=o.listing_id
-  WHERE o.sku_id=NEW.sku_id AND o.city_id=NEW.city_id AND l.org_id=(SELECT org_id FROM listing WHERE id=NEW.listing_id))
-BEGIN SELECT RAISE(ABORT,'This distributor already offers that SKU in this city'); END;
+  JOIN supplier_authorisation a ON a.supplier_org=p.org_id AND a.distributor_org=NEW.org_id AND a.state='active'
+  WHERE l.id=NEW.listing_id AND l.kind='product' AND l.city_id=NEW.city_id AND l.org_id=NEW.org_id AND p.org_id<>NEW.org_id)
+BEGIN SELECT RAISE(ABORT,'A distributor offer must be a product listing in the same city by a distributor the supplier authorised'); END;
+CREATE TRIGGER distributor_offer_fixed BEFORE UPDATE ON distributor_offer
+BEGIN SELECT RAISE(ABORT,'A distributor offer is fixed; change price, stock or visibility on its listing'); END;
 
 -- Synthetic demo data: a supplier organisation and person, and a platform admin.
 INSERT INTO organization VALUES ('brightlite','Brightlite Lighting (supplier)',1);

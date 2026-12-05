@@ -14,7 +14,7 @@
  * Position: domain module "suppliers".
  */
 import { createHash } from 'node:crypto'
-import { parseOptions, optionLabel } from './catalogue.mjs'
+import { parseOptions, optionLabel, OFFERS } from './catalogue.mjs'
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const skuCode = /^[A-Z0-9._-]{1,64}$/
@@ -96,7 +96,7 @@ export function createSuppliers({ get, all, run, transaction, fail, now, catalog
             offers: all(`SELECT l.id AS listing_id, l.city_id, l.org_id, d.name AS distributor, l.price, l.units, l.published,
               c.currency, coalesce((SELECT sum(pl.quantity) FROM product_line pl JOIN product_order po ON po.id=pl.order_id
                 WHERE pl.listing_id=l.id AND po.state IN ('paid','delivered')), 0) AS sold
-              FROM sku_offer o JOIN listing l ON l.id=o.listing_id JOIN organization d ON d.id=l.org_id JOIN city c ON c.id=l.city_id
+              FROM ${OFFERS} o JOIN listing l ON l.id=o.listing_id JOIN organization d ON d.id=l.org_id JOIN city c ON c.id=l.city_id
               WHERE o.sku_id=? ORDER BY l.city_id, d.name`, sku.id),
           })),
         })),

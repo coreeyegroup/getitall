@@ -97,6 +97,9 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       if (actor === person) fail(403, 'A reviewer cannot approve their own provider profile.')
       if (review.state !== 'submitted' || !['approved','declined'].includes(fields.decision)) fail(409, 'Provider review is not available.')
       run('UPDATE service_provider_review SET state=? WHERE actor_id=? AND city_id=? AND org_id=?', fields.decision, person, city, org)
+      // As with seller approval: an approved professional makes their organisation visible (organisations created in
+      // platform settings start unapproved, DEC-12).
+      if (fields.decision === 'approved') run('UPDATE organization SET approved=1 WHERE id=?', org)
     } else {
       if (review.state !== 'approved') fail(403, 'Provider approval is required to publish.')
       if (action === 'publish_package') {

@@ -14,6 +14,8 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     the product workspace and offer a SKU at their own price and stock (`offer_sku`). One offer per distributor per
     city; revoking stops new offers. Customers see "Also sold by" on the product page (and `alsoSoldBy` in the API).
     Variant links now stay within one distributor.
+  - Approving a service professional now also approves their organisation (as seller approval already did), so a
+    service business created in settings becomes bookable.
   - **Search (DEC-13).** `?q=` on `/products` and `/services` (web and API): every word must match the name,
     description, brand or category.
   - **Platform settings (DEC-12).** `/settings` for platform admins (demo: Aarav): add people and organisations with
@@ -21,10 +23,11 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     add, activate and deactivate categories. Each change is idempotent and audited; distributor and provider roles open
     a draft application that the city operator still approves. Links appear on the dashboard chooser and workspace;
     supplier-only people land on `/supplier`.
-- Migration 010 (rollback-safe: new tables, plus `sku_offer` rebuilt with the same three columns). Tests: 42 (38
+- Migration 010 (additive: new tables, indexes and triggers; `sku_offer` untouched). Tests: 42 (38
   existing still pass, ledger and backup receipt expectations moved to 10 migrations; 4 new in `marketplace.test.mjs`).
-- Verified: full suite on Node 24.22.3; on one database, 0.10.0 → rollback to 0.9.0 with catalogue writes (create
-  product, add variant, list product) → 0.10.0 again, with offers and search intact.
+- Verified: full suite on Node 24.22.3; on one database, 0.10.0 (two distributors offering one SKU) → rollback to
+  0.9.0 with catalogue writes → 0.10.0 again: offers, "Also sold by" and search intact. After such a rollback 0.9.0
+  gives distributor listings a default product of their own; 0.10.0 archives those at its next start.
 - Not verified: the Ubuntu install itself; phone rendering of the new screens; search speed beyond pilot data.
 - Next: Stage 2b (0.11.0): fulfilment and visit records own status (G-03), availability table (G-04).
 

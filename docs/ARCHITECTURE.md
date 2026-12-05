@@ -13,7 +13,7 @@ Each table has one writing module. Other modules read it or call the owner.
 | HTTP and pages | `app.mjs`, `*-pages.mjs` | nothing | Origin, CSRF, sessions, rendering. Never writes SQL directly. |
 | Store and startup | `store.mjs`, `migrate.mjs` | `schema_migration`, legacy `sale`, `audit`, `journal`, `session` | Opens the database, runs migrations and backfills in one transaction, wires modules. |
 | Identity and access | `accounts.mjs`, `account-control.mjs`, `access-gateway.mjs` | `named_*`, `identity_*` | Demo or named accounts; Cloudflare Access for the admin host. |
-| Catalogue | `catalogue.mjs` | `category` (reads; settings adds), `catalogue_product`, `sku`, `sku_offer`, `service_category` | DEC-7, DEC-11 (distributor `offer_sku`), search words (DEC-13). |
+| Catalogue | `catalogue.mjs` | `category` (reads; settings adds), `catalogue_product`, `sku`, `sku_offer`, `distributor_offer`, `service_category` | DEC-7, DEC-11 (distributor `offer_sku`), search words (DEC-13). |
 | Suppliers | `suppliers.mjs`, `settings-pages.mjs` | `supplier_authorisation`, `supplier_event`, `supplier_command`; supplier `catalogue_product` and `sku` rows through catalogue helpers | DEC-10, DEC-11. Workspace `/supplier`. |
 | Platform settings | `settings.mjs`, `settings-pages.mjs` | `settings_event`, `settings_command`, `platform_admin`, `organization_capability`, `supplier_member`; new `actor`, `organization`, `category` rows; `grant_scope` grants and revokes; draft `seller_review` / `service_provider_review` | DEC-12. Screen `/settings`. |
 | Commission | `commission.mjs` | `commission_rule`, `commission_event`, `commission_command`, `commission_snapshot` | DEC-5. |
