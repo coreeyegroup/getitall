@@ -11,7 +11,10 @@ CREATE TABLE commission_rule (
   reason TEXT NOT NULL CHECK (length(reason) BETWEEN 3 AND 200),
   proposed_by TEXT NOT NULL REFERENCES actor(id), decided_by TEXT REFERENCES actor(id),
   proposed_ms INTEGER NOT NULL, decided_ms INTEGER,
+  -- Retiring an active rule is also maker-checker: one person requests, a different one confirms.
+  retire_requested_by TEXT REFERENCES actor(id), retire_reason TEXT,
   CHECK (state = 'proposed' OR decided_by IS NOT NULL),
+  CHECK (retire_requested_by IS NULL OR (state = 'active' AND length(retire_reason) BETWEEN 3 AND 200)),
   CHECK (decided_by IS NULL OR decided_by <> proposed_by)
 ) STRICT;
 CREATE UNIQUE INDEX commission_rule_one_active ON commission_rule(kind, ifnull(city_id,''), ifnull(org_id,''), ifnull(category_id,''))
@@ -49,8 +52,8 @@ BEGIN SELECT RAISE(ABORT,'Commission snapshots are fixed once taken'); END;
 
 -- The 0.8.0 behaviour (10% on products and services) becomes the two default rules.
 INSERT INTO commission_rule VALUES
-  ('default-product','product',NULL,NULL,NULL,1000,'active','Default carried over from release 0.8.0','finance','finance-review',0,0),
-  ('default-service','service',NULL,NULL,NULL,1000,'active','Default carried over from release 0.8.0','finance','finance-review',0,0);
+  ('default-product','product',NULL,NULL,NULL,1000,'active','Default carried over from release 0.8.0','finance','finance-review',0,0,NULL,NULL),
+  ('default-service','service',NULL,NULL,NULL,1000,'active','Default carried over from release 0.8.0','finance','finance-review',0,0,NULL,NULL);
 INSERT INTO commission_event(rule_id,actor_id,action,before_state,after_state,detail,created_ms) VALUES
   ('default-product','finance','seeded',NULL,'active','{"rate_bps":1000}',0),
   ('default-service','finance','seeded',NULL,'active','{"rate_bps":1000}',0);

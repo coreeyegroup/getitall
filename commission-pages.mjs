@@ -25,8 +25,11 @@ export function commissionPages({ escape, form, date }) {
       <p>${escape(rule.reason)}</p>
       ${rule.can_decide ? command(session, 'approve_commission', 'Approve and activate', '', { rule: rule.id }) +
         command(session, 'reject_commission', 'Reject', '', { rule: rule.id }) : ''}
-      ${rule.state === 'active' && (rule.city_id || rule.org_id || rule.category_id)
-        ? command(session, 'retire_commission', 'Retire rule', '<label>Reason<input name="reason" required minlength="3" maxlength="200"></label>', { rule: rule.id }) : ''}</li>`).join('')
+      ${rule.retire_requested_by ? `<p>Retirement requested by ${escape(rule.retire_requested_by)}: ${escape(rule.retire_reason)}</p>` : ''}
+      ${rule.can_decide_retirement ? command(session, 'approve_retirement', 'Confirm retirement', '', { rule: rule.id }) +
+        command(session, 'reject_retirement', 'Keep rule', '', { rule: rule.id }) : ''}
+      ${rule.state === 'active' && !rule.retire_requested_by && (rule.city_id || rule.org_id || rule.category_id)
+        ? command(session, 'retire_commission', 'Request retirement', '<label>Reason<input name="reason" required minlength="3" maxlength="200"></label>', { rule: rule.id }) : ''}</li>`).join('')
     const history = record.history.map(item => `<li>${escape(item.action)} · ${escape(item.actor_id)} · ${date(item.created_ms)}</li>`).join('')
     const proposal = command(session, 'propose_commission', 'Propose rule',
       select('Applies to', 'kind', [['product', 'Products'], ['service', 'Services']]) +

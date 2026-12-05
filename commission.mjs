@@ -8,7 +8,7 @@
  * Rules (DEC-5): rates are integer basis points 0–5000 (0–50%). The most specific active rule wins: seller over
  *   category over city, and a deeper category over its parent. Fee per unit = floor(price × bps / 10000), so 1000 bps
  *   reproduces 0.8.0 exactly. A rule is proposed by one finance actor and activated by a different one; activation
- *   retires the rule it replaces; terms never change after creation; every step is audited in the same transaction.
+ *   retires the rule it replaces; retiring a rule without replacement is also requested and confirmed by two people; terms never change after creation; every step is audited in the same transaction.
  * Must never: use floating point for rates or money; change the fee of a committed line, booking or sale (snapshots
  *   are fixed); let one person both propose and approve a rule.
  * Dependencies: catalogue.mjs (category lineage). Consumers: store.mjs, product-pilot.mjs, service-pilot.mjs, app.mjs.
@@ -104,15 +104,29 @@ export function createCommission({ get, all, run, transaction, has, fail, now, c
     }
   }
 
-  // Retire an active rule without replacement. The two catch-all defaults cannot be retired: every item needs a rate.
-  function retire(actor, fields) {
+  // Retire an active rule without replacement: one finance person requests, a different one confirms or keeps it.
+  // The two catch-all defaults cannot be retired: every item needs a rate.
+  function retire(actor, fields, step) {
     const rule = get("SELECT * FROM commission_rule WHERE id=? AND state='active'", fields.rule ?? '')
     if (!rule || !mayGovern(actor, rule.city_id)) fail(404, 'Active commission rule not found.')
-    if (!rule.city_id && !rule.org_id && !rule.category_id) fail(409, 'The default rule can only be replaced, not retired.')
-    const reason = fields.reason?.trim()
-    if (!reason || reason.length < 3 || reason.length > 200) fail(400, 'Enter a reason of 3–200 characters.')
-    run("UPDATE commission_rule SET state='retired' WHERE id=?", rule.id)
-    event(rule.id, actor, 'retired', 'active', 'retired', { reason })
+    if (step === 'request') {
+      if (!rule.city_id && !rule.org_id && !rule.category_id) fail(409, 'The default rule can only be replaced, not retired.')
+      if (rule.retire_requested_by) fail(409, 'Retirement of this rule is already awaiting a decision.')
+      const reason = fields.reason?.trim()
+      if (!reason || reason.length < 3 || reason.length > 200) fail(400, 'Enter a reason of 3–200 characters.')
+      run('UPDATE commission_rule SET retire_requested_by=?,retire_reason=? WHERE id=?', actor, reason, rule.id)
+      event(rule.id, actor, 'retirement_requested', 'active', 'active', { reason })
+      return
+    }
+    if (!rule.retire_requested_by) fail(409, 'No retirement is awaiting a decision for this rule.')
+    if (rule.retire_requested_by === actor) fail(403, 'A different finance actor must decide this retirement.')
+    if (step === 'approve') {
+      run("UPDATE commission_rule SET state='retired',retire_requested_by=NULL,retire_reason=NULL WHERE id=?", rule.id)
+      event(rule.id, actor, 'retired', 'active', 'retired', { reason: rule.retire_reason, requested_by: rule.retire_requested_by })
+    } else {
+      run('UPDATE commission_rule SET retire_requested_by=NULL,retire_reason=NULL WHERE id=?', rule.id)
+      event(rule.id, actor, 'retirement_rejected', 'active', 'active', { requested_by: rule.retire_requested_by })
+    }
   }
 
   function command(actor, { commandId, csrf, ...fields }) {
@@ -127,7 +141,9 @@ export function createCommission({ get, all, run, transaction, has, fail, now, c
       if (fields.action === 'propose_commission') propose(actor, fields)
       else if (fields.action === 'approve_commission') decide(actor, fields, true)
       else if (fields.action === 'reject_commission') decide(actor, fields, false)
-      else if (fields.action === 'retire_commission') retire(actor, fields)
+      else if (fields.action === 'retire_commission') retire(actor, fields, 'request')
+      else if (fields.action === 'approve_retirement') retire(actor, fields, 'approve')
+      else if (fields.action === 'reject_retirement') retire(actor, fields, 'reject')
       else fail(400, 'Unknown commission action.')
       const location = '/commission'
       run('INSERT INTO commission_command VALUES (?,?,?,?)', actor, commandId, hash, location)
@@ -141,7 +157,9 @@ export function createCommission({ get, all, run, transaction, has, fail, now, c
     const rules = all(`SELECT r.*, c.name AS category_name FROM commission_rule r LEFT JOIN category c ON c.id=r.category_id
       ORDER BY CASE r.state WHEN 'proposed' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, r.kind, r.proposed_ms DESC LIMIT 200`)
       .filter(rule => !rule.city_id || cities.includes(rule.city_id))
-      .map(rule => ({ ...rule, rate: bpsToPercent(rule.rate_bps), can_decide: rule.state === 'proposed' && rule.proposed_by !== actor && mayGovern(actor, rule.city_id) }))
+      .map(rule => ({ ...rule, rate: bpsToPercent(rule.rate_bps),
+        can_decide: rule.state === 'proposed' && rule.proposed_by !== actor && mayGovern(actor, rule.city_id),
+        can_decide_retirement: Boolean(rule.retire_requested_by) && rule.retire_requested_by !== actor && mayGovern(actor, rule.city_id) }))
     const history = all(`SELECT e.rule_id, e.actor_id, e.action, e.before_state, e.after_state, e.detail, e.created_ms
       FROM commission_event e JOIN commission_rule r ON r.id=e.rule_id ORDER BY e.id DESC LIMIT 50`)
       .filter(item => rules.some(rule => rule.id === item.rule_id))

@@ -107,6 +107,9 @@ test('rollback safety: tables that 0.8.0 writes positionally keep their exact co
 
 test('rollback recovery: records written by an older release get catalogue links and payments at next startup', async t => {
   const { dbPath, login, restart, stop } = await fixture(t)
+  // A hold taken under 0.9.0 (payment initiated) that 0.8.0 later captures and then delivers without payment rows.
+  const buyer = await login('customer')
+  const earlier = await holdCart(buyer, 'lamp')
   await stop()
   const db = new DatabaseSync(dbPath)
   db.exec('PRAGMA foreign_keys=ON')
@@ -116,9 +119,16 @@ test('rollback recovery: records written by an older release get catalogue links
   db.prepare("INSERT INTO product_order VALUES (?,'customer','bengaluru','supply','Indiranagar','INR',0,?,?,'paid',50000,5000)")
     .run(id, randomUUID(), 'a'.repeat(64))
   db.prepare('INSERT INTO product_line VALUES (?,?,?,?,?,?)').run(randomUUID(), id, 'old-kettle', 'Kettle', 50000, 1)
+  db.prepare("UPDATE product_order SET state='paid' WHERE id=?").run(earlier.split('/').at(-1))
   db.close()
   await restart()
   const customer = await login('customer')
+  const healed = await result(customer(earlier))
+  assert.deepEqual([healed.status.payment, healed.payments[0].captured], ['captured', 149900])
+  const reconciledEvents = new DatabaseSync(dbPath).prepare(`SELECT e.from_state, e.to_state, e.source FROM payment_event e
+    JOIN payment p ON p.id=e.payment_id WHERE p.subject_id=? ORDER BY e.id`).all(earlier.split('/').at(-1))
+  assert.deepEqual(reconciledEvents.map(row => [row.from_state, row.to_state, row.source]),
+    [[null, 'initiated', 'command'], ['initiated', 'captured', 'backfill']])
   const record = await result(customer('/product-orders/' + id))
   assert.deepEqual(record.status, { order: 'confirmed', fulfilment: 'awaiting_shipment', payment: 'captured' })
   assert.equal(record.payments[0].captured, 50000)
@@ -129,7 +139,7 @@ test('rollback recovery: records written by an older release get catalogue links
 })
 
 test('catalogue: category tree, filtered browse, products with variants and seller scope', async t => {
-  const { api, login, page } = await fixture(t)
+  const { api, login, page, dbPath } = await fixture(t)
   const tree = await result(api('/categories'))
   assert.deepEqual(tree.product.filter(item => item.parent_id === 'home-living').map(item => item.id), ['lighting', 'kitchen'])
   assert.equal(tree.service.find(item => item.id === 'cleaning').path, 'Home services › Cleaning')
@@ -154,6 +164,13 @@ test('catalogue: category tree, filtered browse, products with variants and sell
   await result(product(seller, 'add_variant', { ...variant, code: 'PEND-BLK', options: 'Finish=Matte' }), 409)
   await result(product(seller, 'add_variant', { ...variant, code: 'bad code', options: '' }), 400)
   const skus = (await result(seller('/product-desk'))).products.find(item => item.id === pendant.id).skus
+  // A seller sees offers only in cities where they hold the seller role for that organisation.
+  const db = new DatabaseSync(dbPath)
+  db.prepare("DELETE FROM grant_scope WHERE actor_id='seller-two' AND city_id='mysuru'").run()
+  db.close()
+  const westDesk = await result(otherSeller('/product-desk'))
+  assert.deepEqual(westDesk.inventory, [])
+  assert.deepEqual(westDesk.products.flatMap(item => item.skus), [])
   assert.deepEqual(skus.map(item => [item.code, item.options]), [['PEND-BLK', '{"Colour":"Black"}'], ['PEND-WHT', '{"Colour":"White"}']])
   const browse = await result(api('/products?city=bengaluru&category=lighting'))
   assert.deepEqual(browse.listings.map(item => item.name).sort(), ['Desk lamp', 'Pendant light · Black', 'Pendant light · White'])
@@ -226,6 +243,21 @@ test('commission: 0.8.0 rate preserved, maker-checker rules, most specific wins,
     [[1100, 'active'], [1250, 'retired']])
   await result(commission(maker, 'retire_commission', { rule: 'default-product', reason: 'Try it' }), 409)
   assert.ok(view.history.some(item => item.action === 'retired'))
+
+  // Retiring without replacement is maker-checker too: the request alone changes nothing.
+  const active = view.rules.find(rule => rule.category_id === 'lighting' && rule.state === 'active')
+  await result(commission(maker, 'approve_retirement', { rule: active.id }), 409)
+  await result(commission(maker, 'retire_commission', { rule: active.id, reason: 'End of launch' }))
+  await result(commission(maker, 'retire_commission', { rule: active.id, reason: 'Again' }), 409)
+  await result(commission(maker, 'approve_retirement', { rule: active.id }), 403)
+  assert.equal((await result(checker('/commission'))).rules.find(rule => rule.id === active.id).state, 'active')
+  await result(commission(checker, 'reject_retirement', { rule: active.id }))
+  await result(commission(maker, 'retire_commission', { rule: active.id, reason: 'End of launch' }))
+  await result(commission(checker, 'approve_retirement', { rule: active.id }))
+  view = await result(checker('/commission'))
+  assert.equal(view.rules.find(rule => rule.id === active.id).state, 'retired')
+  assert.deepEqual(view.history.filter(item => item.rule_id === active.id).map(item => item.action).slice(0, 4),
+    ['retired', 'retirement_requested', 'retirement_rejected', 'retirement_requested'])
 })
 
 test('commission: rules and their audit cannot be rewritten in the database', async t => {
@@ -241,7 +273,7 @@ test('commission: rules and their audit cannot be rewritten in the database', as
 
 test('payments: product hold, failure, capture, partial refund, expiry and late capture each have their own state', async t => {
   let clock = Date.now()
-  const { login } = await fixture(t, () => clock)
+  const { login, restart, dbPath } = await fixture(t, () => clock)
   const [customer, operator, seller, finance] = await Promise.all([login('customer'), login('operator'), login('seller'), login('finance')])
   const charge = async location => (await result(finance(location))).payments.find(item => item.purpose === 'charge')
 
@@ -276,6 +308,11 @@ test('payments: product hold, failure, capture, partial refund, expiry and late 
   assert.deepEqual([late.state, late.refunded], ['refunded', 149900])
   const events = (await result(finance(expiring))).payments
   assert.equal(events.length, 1)
+  // Startup reconciliation leaves payments written by 0.9.0 itself untouched.
+  await restart()
+  const db = new DatabaseSync(dbPath)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM payment_event WHERE source='backfill'").get().n, 0)
+  db.close()
 })
 
 test('payments: service booking charge and extras refund together; booking and visit status are separate', async t => {

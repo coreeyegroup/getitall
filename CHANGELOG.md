@@ -11,13 +11,15 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     workspace; `list_product` still works and now takes a category. Browse pages filter by category, listings show
     the category path and links to sibling variants. `GET /api/v1/categories`.
   - **Configurable commission (DEC-5).** Finance proposes rules by kind, city, seller and category; a second finance
-    person approves; the most specific rule wins; each line, booking and sale keeps the rate it was sold at. New
+    person approves (retiring a rule also needs a second person); the most specific rule wins; sellers see SKU offers
+    only in cities where they hold the seller role; each line, booking and sale keeps the rate it was sold at. New
     page `/commission` (linked from the finance workspace). Defaults reproduce the 0.8.0 10%.
   - **Payments separated (DEC-6).** Every charge and every booking extra is a payment with its own state machine and
     append-only events, including late captures and partial refunds. Order, fulfilment, booking and visit statuses
     are shown separately on detail pages and in the API (`status`, `payments`).
   - **Migration ledger (DEC-4).** `migrate.mjs` applies `db/007+` in order with checksums. Migrations are additive so
-    an automatic rollback to 0.8.0 still runs; rows 0.8.0 writes after a rollback are backfilled at the next start.
+    an automatic rollback to 0.8.0 still runs; rows 0.8.0 writes after a rollback are backfilled, and payments it
+    left behind are reconciled, at the next start.
   - **Governance (DEC-1).** `AGENTS.md`, `CLAUDE.md`, this changelog, `docs/DECISIONS.md`, `docs/GAP_REGISTER.md`,
     `docs/ARCHITECTURE.md`, PR template, `ops/release-check.mjs` in CI. `ops/package.sh` ships every runtime module.
 - Migrations 007–009. Tests: 38 (the 28 existing ones still pass; 10 new in `commerce.test.mjs` and `release-check.test.mjs`).

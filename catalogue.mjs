@@ -170,8 +170,9 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
     ORDER BY p.name`, actor).map(product => ({
     ...product,
     skus: all(`SELECT k.id, k.code, k.options, o.listing_id, o.city_id, l.price, l.units, l.published, c.currency FROM sku k
-      LEFT JOIN sku_offer o ON o.sku_id=k.id LEFT JOIN listing l ON l.id=o.listing_id LEFT JOIN city c ON c.id=o.city_id
-      WHERE k.product_id=? ORDER BY k.code, o.city_id`, product.id),
+      JOIN sku_offer o ON o.sku_id=k.id JOIN listing l ON l.id=o.listing_id JOIN city c ON c.id=o.city_id
+      WHERE k.product_id=? AND EXISTS (SELECT 1 FROM grant_scope g WHERE g.actor_id=? AND g.role='seller'
+        AND g.city_id=o.city_id AND g.org_id=?) ORDER BY k.code, o.city_id`, product.id, actor, product.org_id),
   }))
 
   // Sibling SKUs of a listing in the same city, for a variant picker.

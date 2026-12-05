@@ -6,8 +6,8 @@
  *   refund or a second charge (service extras) had no state of its own (gap G-03).
  * Purpose: keep the money side separate. Every charge is a payment row (subject, purpose, amount, captured,
  *   refunded, state) and every change appends a payment_event in the caller's transaction.
- * Responsibilities: open a payment, move it through PAYMENT_MACHINE, apply full or partial refunds, and backfill
- *   payments for records written before 0.9.0 or by an older release after a rollback.
+ * Responsibilities: open a payment, move it through PAYMENT_MACHINE, apply full or partial refunds, backfill
+ *   payments for records written before 0.9.0, and reconcile payments an older release left behind after a rollback.
  * Must never: move a payment along a transition the machine does not list; refund more than was captured; open its
  *   own transaction (callers already hold one); use floating point for money (integers in minor units only).
  * Dependencies: lifecycle.mjs (legacy state inference). Consumers: store.mjs, product-pilot.mjs, service-pilot.mjs.
@@ -120,13 +120,50 @@ export function createPayments({ get, all, run, fail, now }) {
     return created
   }
 
+  // An older release (after a rollback) keeps moving orders and bookings but never touches payment rows. In Stage 1
+  // the legacy state column is the workflow owner (DEC-6), so at startup every payment that disagrees with what its
+  // subject's legacy state implies is brought in line, with a source=backfill event recording the step.
+  function reconcile() {
+    let corrected = 0
+    const align = (payment, inferred) => {
+      if (payment.state === inferred.state && payment.captured === inferred.captured && payment.refunded === inferred.refunded) return
+      run('UPDATE payment SET state=?,captured=?,refunded=?,updated_ms=? WHERE id=?',
+        inferred.state, inferred.captured, inferred.refunded, now(), payment.id)
+      const moved = Math.abs(inferred.captured - payment.captured) + Math.abs(inferred.refunded - payment.refunded)
+      event(payment, payment.state, inferred.state, moved, { source: 'backfill' })
+      corrected += 1
+    }
+    for (const row of all(`SELECT p.*, o.state AS legacy_state, o.amount AS legacy_amount,
+        (SELECT coalesce(sum(r.amount),0) FROM product_return r JOIN product_line l ON l.id=r.line_id
+          WHERE l.order_id=o.id AND r.state='refunded') AS returned
+      FROM payment p JOIN product_order o ON o.id=p.subject_id WHERE p.subject_kind='product_order' AND p.purpose='charge'`)) {
+      align(row, inferProductPayment({ state: row.legacy_state, amount: row.legacy_amount }, row.returned))
+    }
+    for (const row of all(`SELECT p.*, b.state AS legacy_state, b.amount AS legacy_amount
+      FROM payment p JOIN service_booking b ON b.id=p.subject_id WHERE p.subject_kind='service_booking' AND p.purpose='charge'`)) {
+      align(row, inferServicePayment({ state: row.legacy_state, amount: row.legacy_amount }))
+    }
+    for (const row of all(`SELECT p.*, b.state AS legacy_state, e.state AS extra_state
+      FROM payment p JOIN service_booking b ON b.id=p.subject_id
+      JOIN service_extra e ON p.purpose='extra:' || e.id WHERE p.subject_kind='service_booking'`)) {
+      if (row.extra_state !== 'paid') continue
+      const refunded = row.legacy_state === 'refunded'
+      align(row, { state: refunded ? 'refunded' : 'captured', captured: row.amount, refunded: refunded ? row.amount : 0 })
+    }
+    for (const row of all(`SELECT p.*, s.state AS legacy_state, s.amount AS legacy_amount
+      FROM payment p JOIN sale s ON s.id=p.subject_id WHERE p.subject_kind='sale' AND p.purpose='charge'`)) {
+      align(row, inferSalePayment({ state: row.legacy_state, amount: row.legacy_amount }))
+    }
+    return corrected
+  }
+
   const visible = row => ({
     purpose: row.purpose, amount: row.amount, currency: row.currency, provider: row.provider, state: row.state,
     captured: row.captured, refunded: row.refunded,
   })
 
   return {
-    open, transition, refund, refundAll, backfill, find,
+    open, transition, refund, refundAll, backfill, reconcile, find,
     list: (kind, id) => all('SELECT * FROM payment WHERE subject_kind=? AND subject_id=? ORDER BY created_ms, rowid', kind, id).map(visible),
     events: (kind, id) => all(`SELECT p.purpose, e.from_state, e.to_state, e.amount, e.reference, e.source, e.created_ms
       FROM payment_event e JOIN payment p ON p.id=e.payment_id WHERE p.subject_kind=? AND p.subject_id=? ORDER BY e.id`, kind, id),

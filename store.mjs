@@ -108,6 +108,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     applyMigrations({ db, get, all, run }, now)
     catalogue.backfill()
     payments.backfill()
+    payments.reconcile()
   })
 
   function audit(actor, city, id, action, detail) {
