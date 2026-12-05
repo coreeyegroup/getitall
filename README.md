@@ -2,7 +2,18 @@
 
 Get It All is a Core Eye Group marketplace for physical products and local services. This release runs a loopback-only sandbox with synthetic listings, users, orders, bookings and money movements.
 
+> Changing this repository (any AI agent or person): read [AGENTS.md](AGENTS.md) first — versions, numbering, CHANGELOG, tests and guardrails. Release history: [CHANGELOG.md](CHANGELOG.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Decisions: [docs/DECISIONS.md](docs/DECISIONS.md). Gaps, stages and open owner decisions: [docs/GAP_REGISTER.md](docs/GAP_REGISTER.md).
+
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
+
+## Stage 1 commerce foundation (0.9.0)
+
+| Capability | Where |
+|---|---|
+| Categories, products, SKUs (variants) | Browse filters on Shop and Book services; sellers use **Product workspace › Create product with variants** and **Publish variant (SKU)**. `GET /api/v1/categories`. |
+| Configurable commission | Finance: **Workspace › Commission rules** (`/commission`). One person proposes, a second approves. Orders keep the rate they were sold at. |
+| Separate order, fulfilment, booking, visit and payment status | Product order and service booking pages, and `status` / `payments` in their API responses. |
+| Migration ledger | `schema_migration` table; files `db/007+` apply in order once. Rollback to 0.8.0 stays possible. |
 
 ## Named sandbox access
 

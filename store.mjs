@@ -1,3 +1,10 @@
+/**
+ * store.mjs · Database opening, migrations and wiring of every domain module.
+ *
+ * Purpose: Open SQLite with WAL and foreign keys, run 001–006, then the migrate.mjs ledger and backfills in one transaction, own the legacy sale workflow, and hand shared helpers (get/all/run/transaction/has/fail/now) to modules.
+ * Must never: change PRAGMA user_version from 1 (DEC-4), or let a module write tables it does not own.
+ * Dependencies: migrate.mjs and all domain modules. Consumers: app.mjs, tests.
+ */
 import { DatabaseSync } from 'node:sqlite'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -6,6 +13,10 @@ import { createServicePilot } from './service-pilot.mjs'
 import { createRollout } from './rollout.mjs'
 import { createDashboards } from './dashboard-data.mjs'
 import { createAccounts } from './accounts.mjs'
+import { applyMigrations } from './migrate.mjs'
+import { createCatalogue } from './catalogue.mjs'
+import { createCommission, feeFor } from './commission.mjs'
+import { createPayments } from './payments.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
@@ -88,6 +99,17 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='named_access_binding'")) db.exec(adminAccessMigration)
   })
 
+  // 0.9.0 onward: numbered migrations through the ledger, then link rows that predate them (or that an older
+  // release wrote after a rollback) to the catalogue and payment records. All in one transaction.
+  const catalogue = createCatalogue({ get, all, run, has, fail, now })
+  const commission = createCommission({ get, all, run, transaction, has, fail, now, catalogue })
+  const payments = createPayments({ get, all, run, fail, now })
+  transaction(() => {
+    applyMigrations({ db, get, all, run }, now)
+    catalogue.backfill()
+    payments.backfill()
+  })
+
   function audit(actor, city, id, action, detail) {
     run('INSERT INTO audit(sale_id,city_id,actor_id,action,detail) VALUES (?,?,?,?,?)', id, city, actor, action, detail)
   }
@@ -161,9 +183,10 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     rollout,
     accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength,adminEligible:actor => dashboard.choices(actor).includes('admin') }),
     dashboard,
-    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
-    service: createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
+    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments }),
+    service: createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments }),
     actors: () => all('SELECT * FROM actor ORDER BY id'),
+    organizations: () => all('SELECT id,name FROM organization ORDER BY name'),
     cities: () => all('SELECT * FROM city ORDER BY id'),
     cityScope: actor => all(`SELECT c.* FROM city c JOIN grant_scope g ON g.city_id=c.id
       WHERE g.actor_id=? AND g.role='operator' ORDER BY c.id`, actor),
@@ -172,9 +195,19 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
         JOIN grant_scope g ON g.city_id=a.city_id AND g.actor_id=? AND g.role='operator'
         WHERE a.sale_id IS NULL ORDER BY a.id DESC LIMIT 20`, actor)
     },
-    catalog: (city, kind) => all(listingSelect + ' AND l.city_id=? AND l.kind=? ORDER BY l.name',
-      new Date().toISOString(), city, kind),
-    listing: id => get(listingSelect + ' AND l.id=?', new Date().toISOString(), id),
+    catalog(city, kind, categoryId = '') {
+      const scope = categoryId ? new Set(catalogue.descendants(categoryId)) : null
+      return all(listingSelect + ' AND l.city_id=? AND l.kind=? ORDER BY l.name', new Date().toISOString(), city, kind)
+        .map(row => ({ ...row, category_id: catalogue.categoryOfListing(row.id) }))
+        .filter(row => !scope || scope.has(row.category_id))
+    },
+    listing(id) {
+      const row = get(listingSelect + ' AND l.id=?', new Date().toISOString(), id)
+      return row && { ...row, category_id: catalogue.categoryOfListing(row.id) }
+    },
+    catalogue,
+    commission,
+    payments,
     signIn(actor, channel = 'web') {
       if (!get('SELECT 1 FROM actor WHERE id=?', actor)) fail(401, 'Sandbox sign-in failed.')
       const token = randomToken()
@@ -236,6 +269,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
         sale: visible, timeline, actions: actions(actor, sale),
         journal: financial ? all('SELECT action,debit,credit,minor FROM journal WHERE sale_id=? ORDER BY rowid', id) : [],
         report: financial ? get('SELECT provider_ref,amount FROM sandbox_report WHERE sale_id=?', id) : null,
+        payments: payments.list('sale', id),
       }
     },
     checkout(actor, { listing, expectedPrice, key, zone }) {
@@ -266,10 +300,14 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
           fail(409, offer.kind === 'product' ? 'Stock is sold out.' : 'The appointment is full.')
         }
         const id = randomUUID()
+        const rate = commission.forListing(offer)
         run(`INSERT INTO sale(id,customer_id,listing_id,city_id,org_id,kind,description,zone,currency,
           slot_start,slot_end,amount,fee,request_key,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'paid')`,
         id, actor, listing, offer.city_id, offer.org_id, offer.kind, offer.name, offer.zone, offer.currency,
-        offer.slot_start, offer.slot_end, offer.price, Math.floor(offer.price / 10), key)
+        offer.slot_start, offer.slot_end, offer.price, feeFor(offer.price, 1, rate.rate_bps), key)
+        commission.snapshot('sale', id, rate)
+        payments.open({ kind: 'sale', id, city: offer.city_id, amount: offer.price, currency: offer.currency, actor })
+        payments.transition('sale', id, 'captured', { actor })
         post(id, 'capture', 'sandbox_clearing', 'customer_funds', offer.price)
         audit(actor, offer.city_id, id, 'paid', 'Simulated capture and allocation committed together')
         return id
@@ -303,6 +341,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
           post(id, 'earn', 'customer_funds', 'partner_payable', amount - fee)
           post(id, 'earn', 'customer_funds', 'commission', fee, 2)
         }
+        if (action === 'cancel' || action === 'approve_refund') payments.refundAll('sale', id, { actor })
         if (action === 'cancel') {
           run('UPDATE listing SET units=units+1 WHERE id=?', sale.listing_id)
           post(id, 'refund', 'customer_funds', 'sandbox_clearing', amount)

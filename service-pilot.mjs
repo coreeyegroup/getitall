@@ -1,9 +1,19 @@
+/**
+ * service-pilot.mjs · Service bookings: provider review, packages and slots, holds, payment simulation, dispatch, visits, extras, issues and settlement.
+ *
+ * Purpose: Own service_* tables (except service_category) and service listing rows; call catalogue, commission and payments inside each idempotent command transaction.
+ * Must never: write payment state directly, resend a visit after a safety hold without trust review, or pay out without a second finance actor.
+ * Dependencies: catalogue.mjs, commission.mjs, payments.mjs, lifecycle.mjs. Consumers: store.mjs, app.mjs.
+ */
 import { createHash, randomUUID } from 'node:crypto'
+import { feeFor } from './commission.mjs'
+import { serviceBookingStatus } from './lifecycle.mjs'
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const moving = ['pending_assignment', 'assigned', 'accepted']
 
-export function createServicePilot({ get, all, run, transaction, has, fail, now, intake }) {
+export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments }) {
+  const pay = (b, to, options) => payments.transition('service_booking', b.id, to, options)
   const text = (value, max = 240) => {
     const result = value?.trim()
     if (!result || result.length > max) fail(400, `Enter 1–${max} characters.`)
@@ -51,6 +61,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       for (const b of all("SELECT * FROM service_booking WHERE state='held' AND hold_until<=? ORDER BY hold_until LIMIT 100", now())) {
         release(b)
         state(b, 'expired')
+        pay(b, 'voided', { source: 'sweep' })
         addEvent(null, b.id, 'hold_expired')
       }
     })
@@ -89,8 +100,11 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
     } else {
       if (review.state !== 'approved') fail(403, 'Provider approval is required to publish.')
       if (action === 'publish_package') {
-        run('INSERT INTO service_package VALUES (?,?,?,?,?,?,?)', randomUUID(), city, org, text(fields.name, 80), text(fields.note),
+        const id = randomUUID()
+        const categoryId = fields.category ? catalogue.requireCategory(fields.category, 'service') : 'general-services'
+        run('INSERT INTO service_package VALUES (?,?,?,?,?,?,?)', id, city, org, text(fields.name, 80), text(fields.note),
           integer(fields.price, 1, 100000000), integer(fields.minutes, 15, 480))
+        run("INSERT INTO service_category VALUES ('package',?,?)", id, categoryId)
       } else if (action === 'withdraw_slot') {
         const s = slot(fields.slot)
         if (!s || s.provider_id !== actor || s.city_id !== city || s.org_id !== org) fail(404, 'Slot not found.')
@@ -124,8 +138,11 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
     if (fields.zone !== s.zone || integer(fields.amount, 1, 100000000) !== s.price) fail(409, 'Price or service zone changed.')
     takeSlot(s, actor)
     const id = randomUUID()
+    const rate = commission.forListing({ id: s.listing_id, kind: 'service', city_id: s.city_id, org_id: s.org_id })
     run("INSERT INTO service_booking VALUES (?,?,?,?,?,?,?,?,?,'held',NULL,1)",
       id, actor, s.city_id, s.org_id, s.listing_id, s.zone, s.currency, s.price, now() + 10 * 60000)
+    commission.snapshot('service_booking', id, rate)
+    payments.open({ kind: 'service_booking', id, city: s.city_id, amount: s.price, currency: s.currency, actor })
     addEvent(actor, id, 'appointment_held')
     return '/service-bookings/' + id
   }
@@ -146,14 +163,18 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       if (extra.state !== 'accepted' || b.state !== 'arrived') fail(409, 'The customer must approve this extra during the visit.')
       run("UPDATE service_extra SET state='paid' WHERE id=?", extra.id)
       post(b, 'extra:' + extra.id, 'simulated_clearing', 'customer_funds', amount)
+      payments.open({ kind: 'service_booking', id: b.id, purpose: 'extra:' + extra.id, city: b.city_id, amount, currency: b.currency, actor })
+      payments.transition('service_booking', b.id, 'captured', { purpose: 'extra:' + extra.id, actor, reference: f.reference })
     } else {
       if (!['held','expired','cancelled'].includes(b.state)) fail(409, 'This appointment already has a payment outcome.')
       post(b, 'capture', 'simulated_clearing', 'customer_funds', amount)
+      pay(b, 'captured', { actor, reference: f.reference })
       if (b.state === 'held' && b.hold_until > now()) state(b, 'pending_assignment')
       else {
         if (b.state === 'held') release(b)
         state(b, 'late_refunded')
         post(b, 'late_refund', 'customer_funds', 'simulated_clearing', amount)
+        payments.refund('service_booking', b.id, amount, { actor, reference: f.reference })
         incident(actor, b, 'support', 'Late payment refunded by the simulator.')
         outcome = 'late_refunded'
       }
@@ -206,6 +227,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       if (b.state !== 'held') fail(409, 'Only an unpaid hold can be cancelled.')
       release(b)
       state(b, 'cancelled')
+      pay(b, 'voided', { actor })
     } else {
       const [from, to] = steps[action]
       if (b.state !== from) fail(409, 'This action is unavailable in the current state.')
@@ -263,10 +285,11 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       }
       post(b, 'refund', 'customer_funds', 'simulated_clearing', captured(b))
       state(b, 'refunded')
+      payments.refundAll('service_booking', b.id, { actor })
     } else if (action === 'prepare_payout') {
       if (b.state !== 'completed' || p || unsettledIssue(b)) fail(409, 'Complete the work and resolve all cases before preparing a payout.')
       const amount = captured(b)
-      const fee = Math.floor(amount / 10)
+      const fee = feeFor(amount, 1, commission.rateOf('service_booking', b.id))
       post(b, 'earn', 'customer_funds', 'provider_payable', amount - fee)
       post(b, 'earn', 'customer_funds', 'commission', fee, 2)
       run("INSERT INTO service_payout VALUES (?,?,?,NULL,NULL,'prepared')", b.id, amount - fee, actor)
@@ -363,7 +386,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
         OR EXISTS(SELECT 1 FROM service_trust_scope t WHERE t.actor_id=? AND t.city_id=b.city_id
           AND EXISTS(SELECT 1 FROM service_issue i WHERE i.booking_id=b.id AND i.kind='safety'))
         ORDER BY safety_hold DESC,b.rowid DESC LIMIT 100`, actor, actor, actor, actor)
-      return { reviews, packages, slots, bookings }
+      return { reviews, packages, slots, bookings, categories: catalogue.categories('service') }
     },
     details(actor, id) {
       const booking = readable(actor, id)
@@ -375,8 +398,12 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       const settlement = payout(booking)
       const consent = get("SELECT detail FROM service_event WHERE booking_id=? AND action='accept_rework_slot' ORDER BY id DESC LIMIT 1", id)
       const proposed = consent ? JSON.parse(consent.detail) : null
+      const charges = payments.list('service_booking', id)
       return {
         booking, roles, current, alternatives,
+        status: { ...serviceBookingStatus(booking), payment: charges.find(item => item.purpose === 'charge')?.state ?? null },
+        payments: roles.customer || roles.operator || roles.finance ? charges : [],
+        commission_bps: roles.finance ? commission.rateOf('service_booking', id) : undefined,
         hold: Boolean(safetyOpen(booking)),
         reworkSlot: proposed?.visit === booking.visit ? proposed.slot : null,
         past: current.end_ms <= now(),

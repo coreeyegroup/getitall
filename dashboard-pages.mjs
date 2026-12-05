@@ -1,3 +1,10 @@
+/**
+ * dashboard-pages.mjs · HTML for the role dashboards.
+ *
+ * Purpose: Render dashboard read models.
+ * Must never: decide permissions or write data.
+ * Dependencies: helpers from app.mjs. Consumers: app.mjs.
+ */
 export const dashboardTitles = {
   admin: 'Main Admin',
   distributor: 'Product Distributor',

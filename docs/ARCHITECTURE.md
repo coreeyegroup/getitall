@@ -1,0 +1,51 @@
+# Get It All — Architecture
+
+One Node.js 24 process (`app.mjs`) on `127.0.0.1:18981` under systemd, one SQLite database in the service's private
+state directory, server-rendered HTML plus a JSON API (`/api/v1/…`, mobile under `/api/v1/mobile/…`). No containers,
+brokers or caches (DEC-2). Releases are immutable directories under `/opt/getitall/releases/<git revision>`.
+
+## Modules and table ownership
+
+Each table has one writing module. Other modules read it or call the owner.
+
+| Module | File | Owns (writes) | Notes |
+|---|---|---|---|
+| HTTP and pages | `app.mjs`, `*-pages.mjs` | nothing | Origin, CSRF, sessions, rendering. Never writes SQL directly. |
+| Store and startup | `store.mjs`, `migrate.mjs` | `schema_migration`, legacy `sale`, `audit`, `journal`, `session` | Opens the database, runs migrations and backfills in one transaction, wires modules. |
+| Identity and access | `accounts.mjs`, `account-control.mjs`, `access-gateway.mjs` | `named_*`, `identity_*` | Demo or named accounts; Cloudflare Access for the admin host. |
+| Catalogue | `catalogue.mjs` | `category`, `catalogue_product`, `sku`, `sku_offer`, `service_category` | DEC-7. |
+| Commission | `commission.mjs` | `commission_rule`, `commission_event`, `commission_command`, `commission_snapshot` | DEC-5. |
+| Payments | `payments.mjs`, `lifecycle.mjs` | `payment`, `payment_event` | DEC-6. Pure projections in `lifecycle.mjs`. |
+| Product orders | `product-pilot.mjs` | `product_*`, `seller_review`, product `listing` rows (price, stock) | Calls catalogue, commission, payments in its own transaction. |
+| Service bookings | `service-pilot.mjs` | `service_*` (except `service_category`), service `listing` rows | Calls catalogue, commission, payments. |
+| City rollout | `rollout.mjs` | `city_rollout*`, `city_invite`, `city_launch_reviewer` | Intake gates are also database triggers. |
+| Dashboards | `dashboard-data.mjs`, `dashboard-pages.mjs` | nothing | Read models per role. |
+| Operations | `backup.mjs`, `ops/*` | — | Snapshot/restore with integrity checks; install, update, rollback. |
+
+## Transaction and idempotency pattern
+
+Every command (`/product-action`, `/service-action`, `/commission-action`, `/rollout-action`) carries a client UUID
+`commandId`. The owning module hashes the fields, runs `BEGIN IMMEDIATE`, replays the stored result for a repeated
+UUID with the same fields, rejects it with different fields, and otherwise performs the change, its events, journal
+lines, payment transitions and commission snapshot in the same transaction.
+
+## Separate statuses (DEC-6)
+
+| Question | Product order | Service booking | Owner in Stage 1 |
+|---|---|---|---|
+| Is the commitment alive? | order: awaiting_payment, confirmed, completed, expired, cancelled | booking: tentative, confirmed, completed, missed, expired, cancelled, closed | legacy `state` column, projected by `lifecycle.mjs` |
+| Where is delivery / the visit? | fulfilment: awaiting_shipment … delivered | visit: unassigned, assigned, accepted, in_progress, done, no_show | shipments / legacy `state` |
+| Where is the money? | payment state per charge | payment state per charge and per extra | `payments.mjs` |
+
+## Migrations and rollback (DEC-4)
+
+`db/001`–`006` keep their 0.8.0 existence checks; `migrate.mjs` records them as the baseline and applies `007+` in
+order with a SHA-256 in `schema_migration`. A failed health check makes `ops/deploy.sh` switch back to the previous
+release, which reopens the same database; that is why migrations are additive only and `user_version` stays 1. After
+a rollback and a new forward deploy, `catalogue.backfill()` and `payments.backfill()` link rows the older release wrote.
+
+## Money
+
+Integer minor units (paise) everywhere; commission in integer basis points; fee per unit
+`floor(price × bps / 10000)`. Double-entry journals per product order, service booking and legacy sale record
+captures, earnings, refunds and payouts; payouts need a second finance person and are reconciled against a report.

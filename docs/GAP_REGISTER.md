@@ -1,0 +1,49 @@
+# Get It All — Gap register
+
+Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked on them. Status: **open**,
+**partly closed**, **closed**. Evidence points to tests.
+
+## Gaps
+
+| ID | Gap (found in the 0.8.0 review) | Status | Evidence / next step |
+|---|---|---|---|
+| G-01 | No categories, variants or SKUs; a product is one listing. | **closed** (0.9.0) | Category tree, product masters, SKUs, city offers, browse filter, variant links. `commerce.test.mjs` › catalogue. Next: attributes for search and filters (G-12). |
+| G-02 | Commission hard-coded at 10% in three places. | **closed** (0.9.0) | Governed rules, snapshots per line/booking/sale. `commerce.test.mjs` › commission. |
+| G-03 | Order, payment and booking state mixed in one column. | **partly closed** (0.9.0) | Payments separated with own machine and events; order/fulfilment/booking/visit projected separately. Next (Stage 2): fulfilment and visit records own their state; legacy `state` becomes derived. |
+| G-04 | Each service time slot is stored as a listing row. | open | Stage 2: availability as its own table (provider, window, capacity) with booking referencing it; keep listing rows readable for rollback. Categories already attach to the service package, not the slot. |
+| G-05 | No tax (GST), invoices or credit notes. | open | Stage 3. Needs owner decision O-3 (invoicing entity) and tax advice; model tax lines per order line with HSN/SAC codes. |
+| G-06 | No seller or professional self-onboarding (KYC, bank details, documents). | open | Stage 3. Reuse review states; store documents outside the database. |
+| G-07 | No real payments or split settlement. | open | Stage 4, after O-2. Provider adapter behind payments.mjs; webhooks idempotent by provider event ID. |
+| G-08 | Mixed product + service cart, multi-seller cart. | open | After O-1. Payment model already supports several charges. |
+| G-09 | Schema applied by table-existence checks; no record of which file ran. | **closed** (0.9.0) | `migrate.mjs` ledger with SHA-256. `commerce.test.mjs` › migration ledger. |
+| G-10 | No engineering rulebook, decision or gap register, release check. | **closed** (0.9.0) | `AGENTS.md`, `docs/DECISIONS.md`, this file, `ops/release-check.mjs` in CI. |
+| G-11 | Packaging listed every file by hand; a new module could ship missing. | **closed** (0.9.0) | `ops/package.sh` ships every non-test root module and every migration, and syntax-checks each. |
+| G-12 | Search, product attributes and filters beyond category. | open | Stage 2/3. SQLite FTS5 first. |
+| G-13 | Inventory is one number per listing (no locations or reservations ledger). | open | Stage 3, with multi-location fulfilment. |
+
+## Stages
+
+| Stage | Scope | State |
+|---|---|---|
+| 1 · Commerce foundation (0.9.0) | Migration ledger; catalogue (categories, products, SKUs, offers); configurable commission; payment aggregate and separated statuses; COREI-style governance and release check. | **delivered** |
+| 2 · Fulfilment and availability | Shipment/fulfilment records own product progress; service availability table and visit records own service progress (G-03, G-04); search (G-12). | next |
+| 3 · Partners, tax and invoices | Seller and professional onboarding (G-06); GST, invoices and credit notes (G-05); inventory locations (G-13). | planned |
+| 4 · Real money | Payment provider adapter and split settlement (G-07); payout files; reconciliation against provider reports. | planned, needs O-2 |
+
+## Owner decisions still open
+
+| ID | Question | Default used now |
+|---|---|---|
+| O-1 | Mixed product and service cart? Multi-seller cart? | Separate checkouts, one seller per cart (DEC-9). |
+| O-2 | Payment aggregator with split settlement (Razorpay Route, Cashfree Easy Split, PayU, other)? | Simulator; provider-neutral model (DEC-8). |
+| O-3 | Which legal entity issues invoices (marketplace or seller), and for services? | None issued yet (G-05). |
+| O-4 | How service professionals are classified (employee, contractor, partner business). | Partner organisation per provider, as in 0.8.0. |
+| O-5 | Launch city and first categories. | Synthetic Bengaluru/Mysuru and seeded categories; all configurable. |
+| O-6 | SQLite or PostgreSQL for production. | SQLite with a practical path to PostgreSQL (DEC-3). |
+| O-7 | Repository visibility (public or private). | Unchanged. |
+
+## Work items
+
+| ID | Release | Work |
+|---|---|---|
+| MW-1 | 0.9.0 | Stage 1 commerce foundation and COREI-style governance (G-01, G-02, G-03 partly, G-09, G-10, G-11). |

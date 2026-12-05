@@ -9,9 +9,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
+      - name: Release rules (AGENTS.md)
+        run: node ops/release-check.mjs ${{ github.event_name == 'pull_request' && format('--base origin/{0}', github.base_ref) || '' }}
       - run: node --test
         env:
           GETITALL_TEST_REQUIRE_UNIX: '1'

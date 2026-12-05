@@ -1,3 +1,10 @@
+/**
+ * account-control.mjs · Private Unix-socket control server for account administration.
+ *
+ * Purpose: Accept provision/reset/disable/list commands from the root-only account CLI.
+ * Must never: listen on a TCP port or accept requests from outside the 0600 socket.
+ * Dependencies: accounts.mjs. Consumers: app.mjs.
+ */
 import { createServer } from 'node:http'
 
 export function createAccountControl(accounts) {

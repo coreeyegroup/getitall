@@ -1,3 +1,10 @@
+/**
+ * dashboard-data.mjs · Read models for the admin, distributor, provider and customer dashboards.
+ *
+ * Purpose: Choose which dashboards an actor may see and assemble scoped figures.
+ * Must never: write to the database.
+ * Dependencies: store helpers, rollout.mjs. Consumers: store.mjs, app.mjs.
+ */
 const eligible = {
   admin: ['operator','finance','trust','launch'],
   distributor: ['seller'],

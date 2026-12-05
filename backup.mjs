@@ -1,3 +1,10 @@
+/**
+ * backup.mjs · Snapshot and restore command for the SQLite database.
+ *
+ * Purpose: Copy a live database online, verify integrity and foreign keys, clear sessions on restore, and print a count receipt.
+ * Must never: overwrite an existing file, or restore a copy that fails its checks.
+ * Dependencies: node:sqlite. Consumers: operators, tests.
+ */
 import { backup, DatabaseSync } from 'node:sqlite'
 import { chmodSync, linkSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 
@@ -39,6 +46,10 @@ try {
     }
     if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='service_booking'").get()) {
       receipt.service_bookings = copy.prepare('SELECT count(*) AS total FROM service_booking').get().total
+    }
+    if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='payment'").get()) {
+      receipt.payments = copy.prepare('SELECT count(*) AS total FROM payment').get().total
+      receipt.migrations = copy.prepare('SELECT max(number) AS last FROM schema_migration').get().last
     }
     if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='city_rollout'").get()) {
       receipt.managed_cities = copy.prepare('SELECT count(*) AS total FROM city_rollout').get().total
