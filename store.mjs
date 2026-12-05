@@ -2,9 +2,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createProductPilot } from './product-pilot.mjs'
+import { createServicePilot } from './service-pilot.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
+const serviceMigration = readFileSync(new URL('./db/003-service-pilot.sql', import.meta.url), 'utf8')
 const randomToken = () => randomBytes(32).toString('hex')
 
 export class DomainError extends Error {
@@ -74,6 +76,7 @@ export function createStore(path, sessionKey, now = Date.now) {
   transaction(() => {
     // Keep the foundation schema version readable by the previous release.
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='product_journal'")) db.exec(productMigration)
+    if (!get("SELECT 1 FROM sqlite_schema WHERE name='service_journal'")) db.exec(serviceMigration)
   })
 
   function audit(actor, city, id, action, detail) {
@@ -127,18 +130,23 @@ export function createStore(path, sessionKey, now = Date.now) {
   }
 
   const listingSelect = `SELECT l.*, c.currency, c.timezone, c.zone, o.name AS partner,
-    CASE WHEN l.kind='service' AND EXISTS (
+    CASE WHEN l.kind='service' AND NOT EXISTS (SELECT 1 FROM service_slot WHERE listing_id=l.id) AND EXISTS (
       SELECT 1 FROM sale s WHERE s.city_id=l.city_id AND s.org_id=l.org_id AND s.kind='service'
         AND s.listing_id<>l.id AND s.slot_start<l.slot_end AND s.slot_end>l.slot_start
         AND (s.state<>'refunded' OR s.completion_note IS NOT NULL)
     ) THEN 0 ELSE l.units END AS available
     FROM listing l JOIN city c ON c.id=l.city_id JOIN organization o ON o.id=l.org_id
-    WHERE c.enabled=1 AND o.approved=1 AND l.published=1
+    WHERE c.enabled=1 AND o.approved=1 AND (l.published=1 OR EXISTS (
+      SELECT 1 FROM service_slot s JOIN service_provider_review r
+        ON r.actor_id=s.provider_id AND r.city_id=l.city_id AND r.org_id=l.org_id
+      WHERE s.listing_id=l.id AND s.active=1 AND r.state='approved'
+    ))
       AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
   return {
     db,
     product: createProductPilot({ get, all, run, transaction, has, fail, now }),
+    service: createServicePilot({ get, all, run, transaction, has, fail, now }),
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     cities: () => all('SELECT * FROM city ORDER BY id'),
     cityScope: actor => all(`SELECT c.* FROM city c JOIN grant_scope g ON g.city_id=c.id
@@ -211,7 +219,13 @@ export function createStore(path, sessionKey, now = Date.now) {
         }
         const offer = get(listingSelect + ' AND l.id=?', new Date().toISOString(), listing)
         if (!offer) fail(409, 'This listing is currently unavailable.')
+        if (get('SELECT 1 FROM service_slot WHERE listing_id=?', listing)) fail(409, 'Use service pilot booking for this appointment.')
         if (!has(actor, 'customer', offer.city_id)) fail(403, 'Customer access required for this city.')
+        if (offer.kind === 'service' && get(`SELECT 1 FROM service_booking b JOIN service_slot s ON s.listing_id=b.slot_id
+          WHERE b.customer_id=? AND b.state IN ('held','pending_assignment','assigned','accepted','arrived')
+            AND s.start_ms < unixepoch(?)*1000 AND s.end_ms > unixepoch(?)*1000`, actor, offer.slot_end, offer.slot_start)) {
+          fail(409, 'You already have an overlapping appointment.')
+        }
         if (offer.zone !== zone) fail(409, 'This listing does not cover your selected zone.')
         if (offer.price !== Number(expectedPrice)) fail(409, 'Price changed. Open the listing and review the new price.')
         if (!offer.available || !run('UPDATE listing SET units=units-1 WHERE id=? AND units>0', listing).changes) {
@@ -240,7 +254,11 @@ export function createStore(path, sessionKey, now = Date.now) {
           const overlapping = get(`SELECT 1 FROM sale
             WHERE assignee=? AND id<>? AND state IN ('assigned','accepted','arrived')
               AND slot_start<? AND slot_end>?`, assignee, id, sale.slot_end, sale.slot_start)
-          if (overlapping) fail(409, 'This professional already has an overlapping assignment.')
+          const pilot = get(`SELECT 1 FROM service_booking b JOIN service_slot s ON s.listing_id=b.slot_id
+            WHERE s.provider_id=? AND b.state IN ('held','pending_assignment','assigned','accepted','arrived')
+              AND s.start_ms < unixepoch(?)*1000 AND s.end_ms > unixepoch(?)*1000`,
+          assignee, sale.slot_end, sale.slot_start)
+          if (overlapping || pilot) fail(409, 'This professional already has an overlapping assignment.')
           run('UPDATE sale SET assignee=? WHERE id=?', assignee, id)
         }
         if (action === 'decline') run('UPDATE sale SET assignee=NULL WHERE id=?', id)

@@ -188,7 +188,7 @@ test('snapshot and restore to a separate database preserve an in-flight order an
   const restored = join(directory, 'restored.sqlite')
   for (const [mode, from, to] of [['snapshot', dbPath, snapshot], ['restore', snapshot, restored]]) {
     const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', mode, from, to], { encoding: 'utf8' }))
-    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0 })
+    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0 })
   }
   const duplicate = spawnSync(process.execPath, ['backup.mjs', 'restore', snapshot, restored], { encoding: 'utf8' })
   assert.equal(duplicate.status, 1)
@@ -245,31 +245,31 @@ test('HTML forms carry both journeys through customer and staff handoffs', async
     assert.equal(response.next, path, response.html)
   }
   await signIn(customer, 'customer')
-  async function productForm(client, path, action, fields) {
+  async function pilotForm(client, path, action, fields, endpoint = '/product-action') {
     const detail = await client(path)
     assert.equal(detail.status, 200, detail.html)
-    const forms = detail.html.match(/<form method="post" action="\/product-action">[\s\S]*?<\/form>/g) ?? []
+    const forms = (detail.html.match(/<form [\s\S]*?<\/form>/g) ?? []).filter(html => html.startsWith('<form method="post" action="' + endpoint + '">'))
     const commandFields = forms.map(hidden).find(item => item.action === action)
     assert.ok(commandFields, 'Missing form for ' + action)
-    const response = await client('/product-action', { ...commandFields, ...fields })
+    const response = await client(endpoint, { ...commandFields, ...fields })
     assert.equal(response.status, 303, response.html)
     return response.next
   }
-  assert.equal(await productForm(customer, '/listing/lamp', 'cart_item', { quantity: '1' }), '/cart')
-  const product = await productForm(customer, '/cart', 'hold_cart', { zone: 'Indiranagar' })
+  assert.equal(await pilotForm(customer, '/listing/lamp', 'cart_item', { quantity: '1' }), '/cart')
+  const product = await pilotForm(customer, '/cart', 'hold_cart', { zone: 'Indiranagar' })
   assert.match(product, /^\/product-orders\//)
   await signIn(staff, 'operator')
-  await productForm(staff, product, 'capture_payment')
+  await pilotForm(staff, product, 'capture_payment')
   await signIn(staff, 'seller')
-  await productForm(staff, product, 'ship_product', { quantity: '1', reference: 'FORM-LAMP' })
-  await productForm(staff, product, 'deliver_product')
+  await pilotForm(staff, product, 'ship_product', { quantity: '1', reference: 'FORM-LAMP' })
+  await pilotForm(staff, product, 'deliver_product')
   await signIn(staff, 'finance')
-  await productForm(staff, product, 'prepare_settlement')
+  await pilotForm(staff, product, 'prepare_settlement')
   await signIn(staff, 'finance-review')
-  await productForm(staff, product, 'approve_settlement')
+  await pilotForm(staff, product, 'approve_settlement')
   const expected = (await staff(product)).html.match(/Expected report: (demo-[a-f0-9-]+) ·/)
   assert.ok(expected)
-  await productForm(staff, product, 'match_settlement', { reference: expected[1], amount: '134910', currency: 'INR' })
+  await pilotForm(staff, product, 'match_settlement', { reference: expected[1], amount: '134910', currency: 'INR' })
   assert.match((await customer(product)).html, /reconciled/)
   const service = await checkout('setup', 'Book with simulated payment')
   assert.match((await customer(service)).html, /Awaiting assignment/)
@@ -287,6 +287,25 @@ test('HTML forms carry both journeys through customer and staff handoffs', async
   assert.match(history, /Product workspace/)
   assert.match(history, /Appliance setup/)
   assert.match((await customer(service)).html, /Reconciled/)
+
+  const serviceForm = (client, path, action, fields) => pilotForm(client, path, action, fields, '/service-action')
+  const booking = await serviceForm(customer, '/listing/pilot-cleaning-c', 'reserve', { zone: 'Indiranagar' })
+  assert.match(booking, /^\/service-bookings\//)
+  await signIn(staff, 'operator')
+  await serviceForm(staff, booking, 'capture_payment')
+  await serviceForm(staff, booking, 'assign')
+  await signIn(staff, 'provider')
+  await serviceForm(staff, booking, 'accept')
+  await serviceForm(staff, booking, 'arrive')
+  await serviceForm(staff, booking, 'complete', { note: 'Synthetic visit checklist' })
+  await signIn(staff, 'finance')
+  await serviceForm(staff, booking, 'prepare_payout')
+  await signIn(staff, 'finance-review')
+  await serviceForm(staff, booking, 'approve_payout')
+  const serviceReport = (await staff(booking)).html.match(/Expected report: (service-[a-f0-9-]+)/)
+  assert.ok(serviceReport)
+  await serviceForm(staff, booking, 'reconcile_payout', { reference: serviceReport[1], amount: '107910', currency: 'INR' })
+  assert.match((await customer(booking)).html, /reconciled/)
 })
 
 test('expired appointments and overlapping bookings for one provider pool are rejected', async t => {
@@ -349,7 +368,7 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
       if (response?.ok) {
         const health = await response.json()
         assert.equal(health.revision, revision)
-        assert.equal(health.version, '0.3.0')
+        assert.equal(health.version, '0.4.0')
         return { url, child }
       }
       await delay(50)
@@ -385,10 +404,20 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
   const winner = checkouts.findIndex(response => response.ok)
   const { actor, headers } = buyers[winner]
   const { location } = await result(checkouts[winner])
+  const reservations = await Promise.all([first, second].map(({ url }, index) => fetch(url + '/api/v1/service-action', {
+    method: 'POST', headers: buyers[index].headers, body: JSON.stringify({
+      action: 'reserve', commandId: randomUUID(), slot: 'pilot-cleaning-a', zone: 'Indiranagar', amount: '119900',
+    }),
+  })))
+  assert.deepEqual(reservations.map(response => response.status).sort(), [200, 409])
+  const serviceWinner = reservations.findIndex(response => response.ok)
+  const heldService = await result(reservations[serviceWinner])
   await Promise.all([stop(first.child), stop(second.child)])
 
   const restarted = await start(accessCode)
   assert.equal((await result(fetch(restarted.url + '/api/v1' + location, { headers }))).order.state, 'held')
+  const resumedService = await result(fetch(restarted.url + '/api/v1' + heldService.location, { headers: buyers[serviceWinner].headers }))
+  assert.equal(resumedService.booking.state, 'held')
   await stop(restarted.child)
   const newCode = randomBytes(24).toString('hex')
   const rotated = await start(newCode)
@@ -558,4 +587,139 @@ test('product pilot: provider failure releases the hold and restore preserves th
   await result(productCommand(restoredOperator, 'capture_payment', { ...failure, reference: randomUUID() }))
   assert.equal((await result(restoredOperator(location))).order.state, 'late_refunded')
   assert.equal((await result(operator(location))).order.state, 'payment_failed')
+})
+
+const serviceCommand = (client, action, fields = {}) => client('/service-action', { action, commandId: randomUUID(), ...fields })
+const bookService = (client, slot, more) => serviceCommand(client, 'reserve', {
+  slot, zone: 'Indiranagar', amount: '119900', ...more,
+})
+const serviceCapture = (client, booking, more) => serviceCommand(client, 'capture_payment', {
+  booking, reference: randomUUID(), amount: '119900', currency: 'INR', ...more,
+})
+
+test('service pilot: provider review, scoped publishing, and calendar overlap', async t => {
+  const { login, api } = await fixture(t)
+  const [applicant, operator, wrongOperator, customer] = await Promise.all([
+    login('provider-applicant'), login('operator'), login('operator-two'), login('customer'),
+  ])
+  const scope = { city: 'bengaluru', org: 'field' }
+  const offer = { ...scope, name: 'Demo filter service', note: 'Synthetic scope', minutes: '60', price: '50000' }
+  await result(serviceCommand(applicant, 'publish_package', offer), 403)
+  await result(serviceCommand(applicant, 'apply_provider', { ...scope, note: 'Synthetic qualification' }))
+  const review = { ...scope, provider: 'provider-applicant', decision: 'approved' }
+  await result(serviceCommand(wrongOperator, 'review_provider', review), 403)
+  await result(serviceCommand(operator, 'review_provider', review))
+  await result(serviceCommand(applicant, 'publish_package', offer))
+  const desk = await result(applicant('/service-desk'))
+  const first = desk.packages.find(item => item.name === offer.name)
+  const start = new Date(Date.now() + 4 * 86400000 + 19800000).toISOString().slice(0,11) + '10:00'
+  await result(serviceCommand(applicant, 'publish_slot', { ...scope, package: first.id, start }))
+  await result(serviceCommand(applicant, 'publish_slot', { ...scope, package: first.id, start: start.replace('10:00','10:30') }), 409)
+  const catalog = await result(api('/services'))
+  const listing = catalog.listings.find(item => item.name === offer.name)
+  assert.ok(listing)
+  await result(bookService(customer, listing.id, { amount: '50000', zone: 'Outside zone' }), 409)
+  await result(serviceCommand(applicant, 'withdraw_slot', { ...scope, slot: listing.id }))
+  await result(api('/listing/' + listing.id), 404)
+})
+
+test('service pilot: competition, reschedule, provider reassignment, and safe settlement with consented extras', async t => {
+  const { login, api } = await fixture(t)
+  const [buyer, other, ops, provider, backup, trust, maker, checker] = await Promise.all([
+    login('customer'), login('customer-two'), login('operator'), login('provider'), login('provider-backup'),
+    login('trust'), login('finance'), login('finance-review'),
+  ])
+  const token = randomUUID()
+  const race = await Promise.all([bookService(buyer, 'pilot-cleaning-a', { commandId: token }), bookService(other, 'pilot-cleaning-a')])
+  assert.deepEqual(race.map(response => response.status).sort(), [200,409])
+  const winner = race[0].ok ? buyer : other
+  const loser = race[0].ok ? other : buyer
+  const { location } = await result(race.find(response => response.ok))
+  const booking = orderId(location)
+  await result(loser(location), 404)
+  await result(bookService(winner, 'pilot-cleaning-b'), 409)
+  await result(provider(location), 404)
+  if (race[0].ok) assert.deepEqual(await result(bookService(winner, 'pilot-cleaning-a', { commandId: token })), { location })
+  const payment = { reference: randomUUID() }
+  await result(serviceCapture(ops, booking, payment))
+  await result(serviceCapture(ops, booking, payment))
+  await result(serviceCommand(winner, 'reschedule', { booking, slot: 'pilot-cleaning-c' }))
+  assert.equal((await result(api('/listing/pilot-cleaning-a'))).available, 1)
+  await result(serviceCommand(winner, 'reschedule', { booking, slot: 'pilot-cleaning-a' }))
+  await result(serviceCommand(ops, 'assign', { booking }))
+  await result(serviceCommand(provider, 'decline', { booking }))
+  await result(serviceCommand(ops, 'reassign', { booking, slot: 'pilot-cleaning-b' }))
+  await result(provider(location), 404)
+  await result(serviceCommand(backup, 'accept', { booking }))
+  await result(serviceCommand(backup, 'arrive', { booking }))
+  await result(serviceCommand(backup, 'safety', { booking, note: 'Restricted synthetic report' }))
+  await result(serviceCommand(backup, 'complete', { booking, note: 'Synthetic proof' }), 409)
+  assert.equal((await result(ops(location))).issues.length, 0)
+  assert.equal((await result(winner(location))).hold, true)
+  const { issues } = await result(trust(location))
+  assert.equal(issues[0].note, 'Restricted synthetic report')
+  await result(serviceCommand(ops, 'resolve_issue', { booking, issue: issues[0].id, note: 'Attempt' }), 403)
+  await result(serviceCommand(trust, 'resolve_issue', { booking, issue: issues[0].id, note: 'Reviewed' }))
+  await result(serviceCommand(backup, 'quote_extra', { booking, amount: '10000', note: 'Synthetic supplies' }))
+  const { extras } = await result(winner(location))
+  await result(serviceCapture(ops, booking, { extra: extras[0].id, amount: '10000' }), 409)
+  await result(serviceCommand(winner, 'decide_extra', { booking, extra: extras[0].id, decision: 'accepted' }))
+  await result(serviceCapture(ops, booking, { extra: extras[0].id, amount: '10000' }))
+  await result(serviceCommand(backup, 'complete', { booking, note: 'Restricted evidence' }))
+  assert.equal((await result(winner(location))).events.find(e => e.action === 'complete').detail, '')
+  await result(serviceCommand(maker, 'prepare_payout', { booking }))
+  await result(serviceCommand(maker, 'approve_payout', { booking }), 403)
+  await result(serviceCommand(checker, 'approve_payout', { booking }))
+  const { payout } = await result(maker(location))
+  assert.equal(payout.amount, 116910)
+  const report = { booking, reference: payout.reference, currency: 'INR', amount: String(payout.amount) }
+  await result(serviceCommand(maker, 'reconcile_payout', { ...report, amount: '11' }))
+  await result(serviceCommand(maker, 'reconcile_payout', report))
+  const closed = await result(maker(location))
+  assert.deepEqual(closed.reports.map(r => r.matched), [0,1])
+  assert.equal(closed.payout.state, 'reconciled')
+  await result(serviceCommand(maker, 'reverse_payout', { booking, reference: payout.reference }), 403)
+  await result(serviceCommand(checker, 'reverse_payout', { booking, reference: payout.reference }))
+  const reversed = await result(maker(location))
+  assert.equal(reversed.payout.state, 'reversed')
+  assert.equal(reversed.journal.at(-1).operation, 'payout_reversal')
+})
+
+test('service pilot: expired hold and late capture, then missed visit, consented rework and refund', async t => {
+  let clock = Date.now()
+  const { login, api, directory, dbPath, start } = await fixture(t, () => clock)
+  const [buyer, ops, provider, finance] = await Promise.all([
+    login('customer'), login('operator'), login('provider'), login('finance'),
+  ])
+  const initial = await result(bookService(buyer, 'pilot-cleaning-a'))
+  clock += 600001
+  assert.equal((await result(api('/listing/pilot-cleaning-a'))).available, 1)
+  const late = orderId(initial.location)
+  await result(serviceCapture(ops, late))
+  assert.equal((await result(buyer(initial.location))).booking.state, 'late_refunded')
+  const { location } = await result(bookService(buyer, 'pilot-cleaning-a'))
+  const booking = orderId(location)
+  await result(serviceCapture(ops, booking))
+  await result(serviceCommand(ops, 'no_show', { booking, decision: 'provider', note: 'Synthetic absence' }), 409)
+  clock = (await result(ops(location))).current.end_ms + 1
+  await result(serviceCommand(ops, 'no_show', { booking, decision: 'provider', note: 'Synthetic absence' }))
+  await result(serviceCommand(ops, 'rework', { booking, slot: 'pilot-cleaning-c' }), 409)
+  await result(serviceCommand(buyer, 'accept_rework_slot', { booking, slot: 'pilot-cleaning-c' }))
+  await result(serviceCommand(ops, 'rework', { booking, slot: 'pilot-cleaning-c' }))
+  assert.equal((await result(buyer(location))).booking.visit, 2)
+  await result(serviceCommand(ops, 'assign', { booking }))
+  await result(serviceCommand(provider, 'accept', { booking }))
+  await result(serviceCommand(provider, 'arrive', { booking }))
+  await result(serviceCommand(provider, 'complete', { booking, note: 'Rework evidence' }))
+  await result(serviceCommand(finance, 'prepare_payout', { booking }), 409)
+  await result(serviceCommand(finance, 'refund_service', { booking }))
+  const record = await result(finance(location))
+  assert.equal(record.booking.state, 'refunded')
+  assert.deepEqual(record.journal.map(j => j.operation), ['capture','refund'])
+  const restored = join(directory, 'service-restore.sqlite')
+  const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', 'restore', dbPath, restored], { encoding: 'utf8' }))
+  assert.equal(receipt.service_bookings, 2)
+  const host = await start(restored)
+  const restoredFinance = await login('finance', host)
+  assert.equal((await result(restoredFinance(location))).booking.state, 'refunded')
 })

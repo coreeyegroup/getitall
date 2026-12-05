@@ -33,6 +33,9 @@ try {
     if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='product_order'").get()) {
       receipt.product_orders = copy.prepare('SELECT count(*) AS total FROM product_order').get().total
     }
+    if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='service_booking'").get()) {
+      receipt.service_bookings = copy.prepare('SELECT count(*) AS total FROM service_booking').get().total
+    }
   } finally {
     copy.close()
   }

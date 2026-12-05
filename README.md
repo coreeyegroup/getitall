@@ -4,6 +4,10 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Phase 3 service pilot
+
+[Service pilot walkthrough](docs/service-pilot.md) covers provider review, appointment publishing, payment holds, rescheduling, dispatch, restricted safety reports, consented extras, rework and simulated settlement. Run it in the private sandbox. The public domain serves the catalog.
+
 ## Phase 2 product pilot
 
 [Product pilot walkthrough and release gates](docs/product-pilot.md) covers seller reviews, stock, held checkout, shipments, returns, simulated payouts and reconciliation. The public domain serves browse pages. Product transactions run through the private sandbox.
