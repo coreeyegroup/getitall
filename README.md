@@ -2,6 +2,10 @@
 
 Get It All is a Core Eye Group marketplace for buying products and booking local services. The first release is a loopback-only Ubuntu sandbox with a home page, sample product and service lists, and a release health endpoint. Bengaluru is an illustrative seed location for this release.
 
+## Project blueprint
+
+[Phase 0](docs/phase-0/README.md) covers architecture, workflow contracts, the implementation sequence and launch decisions.
+
 ## Ubuntu first install
 
 On Ubuntu 22.04 or 24.04 with Git, systemd and sudo access, use your normal repository user. The existing `~/getitall` directory should be empty or a checkout on `main` of this repository.
