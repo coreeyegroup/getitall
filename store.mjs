@@ -3,6 +3,7 @@
  *
  * Purpose: Open SQLite with WAL and foreign keys, run 001–006, then the migrate.mjs ledger and backfills in one transaction, own the legacy sale workflow, and hand shared helpers (get/all/run/transaction/has/fail/now) to modules.
  * Must never: change PRAGMA user_version from 1 (DEC-4), or let a module write tables it does not own.
+ * Also: catalogue search (DEC-13) and the cross-distributor offer list for a listing page.
  * Dependencies: migrate.mjs and all domain modules. Consumers: app.mjs, tests.
  */
 import { DatabaseSync } from 'node:sqlite'
@@ -17,6 +18,8 @@ import { applyMigrations } from './migrate.mjs'
 import { createCatalogue } from './catalogue.mjs'
 import { createCommission, feeFor } from './commission.mjs'
 import { createPayments } from './payments.mjs'
+import { createSuppliers } from './suppliers.mjs'
+import { createSettings } from './settings.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
@@ -33,6 +36,9 @@ export class DomainError extends Error {
   }
 }
 const fail = (status, message) => { throw new DomainError(status, message) }
+// Up to six search words of up to 40 characters each, lower-cased.
+export const searchTerms = query => String(query ?? '').toLocaleLowerCase('en-IN').split(/\s+/)
+  .filter(Boolean).slice(0, 6).map(term => term.slice(0, 40))
 
 export function createStore(path, sessionKey, now = Date.now, minPasswordLength = 6) {
   const hash = value => createHmac('sha256', sessionKey).update(value).digest('hex')
@@ -179,6 +185,8 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
   const dashboard = createDashboards({ get, all, rollout, fail })
+  const suppliers = createSuppliers({ get, all, run, transaction, fail, now, catalogue })
+  const settings = createSettings({ get, all, run, transaction, fail, now, catalogue })
   return {
     db,
     rollout,
@@ -196,16 +204,32 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
         JOIN grant_scope g ON g.city_id=a.city_id AND g.actor_id=? AND g.role='operator'
         WHERE a.sale_id IS NULL ORDER BY a.id DESC LIMIT 20`, actor)
     },
-    catalog(city, kind, categoryId = '') {
+    // Search (DEC-13): every word must appear in the name, description, brand or category path, ignoring case.
+    // A city catalogue is small in the pilot, so matching runs over the already-scoped rows; FTS5 replaces this later.
+    catalog(city, kind, categoryId = '', query = '') {
       const scope = categoryId ? new Set(catalogue.descendants(categoryId)) : null
+      const terms = searchTerms(query)
       return all(listingSelect + ' AND l.city_id=? AND l.kind=? ORDER BY l.name', new Date().toISOString(), city, kind)
         .map(row => ({ ...row, category_id: catalogue.categoryOfListing(row.id) }))
         .filter(row => !scope || scope.has(row.category_id))
+        .filter(row => {
+          if (!terms.length) return true
+          const haystack = [row.name, row.description, catalogue.searchText(row.id)].join(' ').toLocaleLowerCase('en-IN')
+          return terms.every(term => haystack.includes(term))
+        })
     },
     listing(id) {
       const row = get(listingSelect + ' AND l.id=?', new Date().toISOString(), id)
       return row && { ...row, category_id: catalogue.categoryOfListing(row.id) }
     },
+    // The same SKU from other distributors in this city that a customer can see now, cheapest first.
+    alsoSoldBy(id) {
+      const at = new Date().toISOString()
+      return catalogue.otherOffers(id).map(other => get(listingSelect + ' AND l.id=?', at, other))
+        .filter(row => row && row.published).sort((a, b) => a.price - b.price || a.partner.localeCompare(b.partner))
+    },
+    suppliers,
+    settings,
     catalogue,
     commission,
     payments,

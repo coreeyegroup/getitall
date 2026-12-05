@@ -4,6 +4,30 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.10.0] · 2026-12-05 · Agent: Claude
+- Stage 2a · Suppliers, search and platform settings (MW-2). Blueprint approved and added as `docs/BLUEPRINT.md`;
+  owner decision O-8 closed. Gaps: G-12 partly closed.
+  - **Suppliers (DEC-10).** New supplier role. Supplier staff open `/supplier` to create products and SKUs, authorise
+    or revoke distributors, and see every distributor offer of each SKU with city, price, stock and units sold.
+    Demo: Brightlite Lighting (supplier, Sunil) with an LED bulb in two colours.
+  - **Several distributors per SKU (DEC-11).** Authorised distributors see "Supplier products available to offer" in
+    the product workspace and offer a SKU at their own price and stock (`offer_sku`). One offer per distributor per
+    city; revoking stops new offers. Customers see "Also sold by" on the product page (and `alsoSoldBy` in the API).
+    Variant links now stay within one distributor.
+  - **Search (DEC-13).** `?q=` on `/products` and `/services` (web and API): every word must match the name,
+    description, brand or category.
+  - **Platform settings (DEC-12).** `/settings` for platform admins (demo: Aarav): add people and organisations with
+    capabilities, give and revoke roles (customer, distributor, provider, operator, finance, supplier, platform admin),
+    add, activate and deactivate categories. Each change is idempotent and audited; distributor and provider roles open
+    a draft application that the city operator still approves. Links appear on the dashboard chooser and workspace;
+    supplier-only people land on `/supplier`.
+- Migration 010 (rollback-safe: new tables, plus `sku_offer` rebuilt with the same three columns). Tests: 42 (38
+  existing still pass, ledger and backup receipt expectations moved to 10 migrations; 4 new in `marketplace.test.mjs`).
+- Verified: full suite on Node 24.22.3; on one database, 0.10.0 → rollback to 0.9.0 with catalogue writes (create
+  product, add variant, list product) → 0.10.0 again, with offers and search intact.
+- Not verified: the Ubuntu install itself; phone rendering of the new screens; search speed beyond pilot data.
+- Next: Stage 2b (0.11.0): fulfilment and visit records own status (G-03), availability table (G-04).
+
 ## [0.9.0] · 2026-12-05 · Agent: Claude
 - Stage 1 · Commerce foundation (MW-1). Gaps: G-01, G-02, G-09, G-10, G-11 closed; G-03 partly closed.
   - **Catalogue (DEC-7).** Category tree for products and services; product masters with brand; SKUs (variants) with

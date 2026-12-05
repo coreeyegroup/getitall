@@ -69,8 +69,14 @@ export function productPages({ escape, form, money, date }) {
     const catalogue = (record.products ?? []).map(item => `<li><h2>${escape(item.name)}</h2><p>${escape(item.category)}${item.brand ? ' · ' + escape(item.brand) : ''}</p>
       <ul>${item.skus.map(sku => `<li>${escape(sku.code)}${sku.options !== '{}' ? ' · ' + escape(Object.values(JSON.parse(sku.options)).join(' / ')) : ''}
         ${sku.listing_id ? ` · ${escape(sku.city_id)} · ${money(sku.price, sku.currency)} · stock ${sku.units}${sku.published ? '' : ' · hidden'}` : ' · not offered'}</li>`).join('')}</ul></li>`).join('')
+    // Supplier SKUs this distributor is authorised to stock and has not offered yet in that city (DEC-11).
+    const offerable = (record.offerable ?? []).map(item => `<li><h2>${escape(item.name)} · ${escape(item.label)}</h2>
+      <p>${escape(item.supplier)}${item.brand ? ' · ' + escape(item.brand) : ''} · SKU ${escape(item.code)} · ${escape(item.city_id)} · as ${escape(item.org_id)}</p>
+      ${command(session, 'offer_sku', 'Offer in my city', input('Your price in paise', 'price', '', 'type="number" min="1"') +
+        input('Opening stock', 'units', '0', 'type="number" min="0"'), { city: item.city_id, org: item.org_id, sku: item.sku_id })}</li>`).join('')
     return `<section><h2>Product orders</h2>${orders ? '<ul>' + orders + '</ul>' : '<p>No product orders in your scope.</p>'}</section>
       ${reviews ? '<section><h2>Seller approvals and publishing</h2><ul class="cards">' + reviews + '</ul></section>' : ''}
+      ${offerable ? '<section><h2>Supplier products available to offer</h2><ul class="cards">' + offerable + '</ul></section>' : ''}
       ${catalogue ? '<section><h2>Catalogue</h2><ul class="cards">' + catalogue + '</ul></section>' : ''}
       ${stock ? '<section><h2>Inventory</h2><ul class="cards">' + stock + '</ul></section>' : ''}`
   }
