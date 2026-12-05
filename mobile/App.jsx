@@ -152,6 +152,8 @@ function Sandbox() {
   const [account, setAccount] = useState(null)
   const [boot, setBoot] = useState(true)
   const [actors, setActors] = useState([])
+  const [accessMode, setAccessMode] = useState('')
+  const [login, setLogin] = useState('')
   const [actor, setActor] = useState('')
   const [code, setCode] = useState('')
   const [path, setPath] = useState('/products')
@@ -210,6 +212,7 @@ function Sandbox() {
         else setData({ path, value: result[0] })
       } else {
         setActors(result.actors ?? [])
+        setAccessMode(result.enabled ? result.accessMode ?? 'demo' : '')
         setActor(value => value || result.actors?.[0]?.id || '')
         if (!result.enabled) setNotice('Sandbox sign-in is disabled on the server.')
       }
@@ -266,12 +269,16 @@ function Sandbox() {
         <Body>Retry reuses the same request reference so the server can confirm its outcome safely.</Body>
         <Button title="Retry saved action" disabled={busy} onPress={() => run(() => client.retry())} />
       </Card> : null}
-      {!account && !boot ? <Card title="Choose a demo customer">
-        <View style={styles.wrap}>{actors.map(a => <Button key={a.id} title={a.name} quiet={a.id !== actor} onPress={() => setActor(a.id)} />)}</View>
-        <Field title="Sandbox access code" value={code} onChangeText={setCode} secureTextEntry />
-        <Button title="Sign in" disabled={busy || !actor || !code} onPress={() => run(() => client.signIn(actor,code), user => {
-          setCode(''); setAccount(user); navigate('/products')
-        })} />
+      {!account && !boot ? <Card title={accessMode === 'account' ? 'Named account' : 'Sandbox access'}>
+        {accessMode === 'account' ? <Field title="Login name" value={login} onChangeText={setLogin} maxLength={48} /> :
+          <View style={styles.wrap}>{actors.map(a => <Button key={a.id} title={a.name} quiet={a.id !== actor} onPress={() => setActor(a.id)} />)}</View>}
+        {accessMode ? <>
+          <Field title={accessMode === 'account' ? 'Passphrase' : 'Sandbox access code'} value={code} onChangeText={setCode} secureTextEntry maxLength={256} />
+          <Button title="Sign in" disabled={busy || !(accessMode === 'account' ? login.trim() : actor) || !code}
+            onPress={() => run(() => client.signIn(accessMode === 'account' ? login.trim() : actor,code,accessMode), user => {
+              setCode(''); setAccount(user); navigate('/products')
+            })} />
+        </> : null}
         <Button title="Retry connection" quiet disabled={reading} onPress={() => { setNotice(''); reload() }} />
       </Card> : null}
       {account && detail ? <Button title={path.startsWith('/listing/') ? 'Back to catalog' : 'Back to activity'} quiet

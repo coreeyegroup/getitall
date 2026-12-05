@@ -122,8 +122,9 @@ export function createMobileClient({ origin, vault, uuid, fetcher = fetch, timeo
       await request('/session')
       return this.account
     },
-    async signIn(actor, code) {
-      const result = await request('/sign-in', { actor, code })
+    async signIn(identity, credential, accessMode = 'demo') {
+      const fields = accessMode === 'account' ? { login:identity, password:credential } : { actor:identity,code:credential }
+      const result = await request('/sign-in', fields)
       if (!isSession(result)) throw new MobileError('The sandbox returned an unsupported sign-in response.')
       await vault.set(sessionKey, JSON.stringify(result))
       session = result

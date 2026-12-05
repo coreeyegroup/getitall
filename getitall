@@ -3,8 +3,30 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 case "${1:-}" in
   install|update) [[ $# == 1 ]] || exit 2 ;;
-  --help|-h) printf 'Usage: bash ./getitall install|update\n'; exit ;;
-  *) printf 'Usage: bash ./getitall install|update\n' >&2; exit 2 ;;
+  account)
+    shift
+    account_bin=/opt/getitall/current/account
+    [[ -x "$account_bin" ]] || { echo 'Update Get It All before managing accounts.' >&2; exit 1; }
+    case "${1:-}" in
+      provision|reset)
+        set +x
+        if [[ "$1" == provision ]]; then [[ $# == 3 ]] || exit 2
+        else [[ $# == 2 ]] || exit 2
+        fi
+        sudo -v
+        IFS= read -rsp 'Passphrase: ' passphrase </dev/tty
+        printf '\n' >&2
+        IFS= read -rsp 'Confirm passphrase: ' confirmation </dev/tty
+        printf '\n' >&2
+        [[ "$passphrase" == "$confirmation" ]] || { echo 'Passphrases differ.' >&2; exit 1; }
+        printf '%s' "$passphrase" | sudo "$account_bin" "$@"
+        ;;
+      list|audit|disable|enable|revoke) sudo "$account_bin" "$@" ;;
+      *) printf 'Usage: bash ./getitall account list|audit|provision ACTOR LOGIN|reset LOGIN|disable LOGIN|enable LOGIN|revoke LOGIN\n' >&2; exit 2 ;;
+    esac
+    exit ;;
+  --help|-h) printf 'Usage: bash ./getitall install|update|account\n'; exit ;;
+  *) printf 'Usage: bash ./getitall install|update|account\n' >&2; exit 2 ;;
 esac
 [[ $EUID != 0 ]] || { echo 'Run as your normal checkout user with sudo access.' >&2; exit 1; }
 [[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || { echo 'Check out main first.' >&2; exit 1; }

@@ -1,12 +1,13 @@
 import { createServer } from 'node:http'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createStore, DomainError } from './store.mjs'
 import { productPages } from './product-pages.mjs'
 import { servicePages } from './service-pages.mjs'
 import { dashboardPages, dashboardTitles } from './dashboard-pages.mjs'
+import { createAccountControl } from './account-control.mjs'
 
 const version = readFileSync(new URL('./VERSION', import.meta.url), 'utf8').trim()
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
@@ -105,8 +106,17 @@ const mobileActions = {
 }
 
 export function createApp(revision = 'development', options = {}) {
-  const accessEnabled = typeof options.accessCode === 'string' && options.accessCode.length >= 24
-  const store = createStore(options.dbPath ?? ':memory:', accessEnabled ? options.accessCode : randomUUID(), options.now)
+  const mode = options.accessMode ?? 'demo'
+  if (!['demo','account'].includes(mode)) throw new Error('GETITALL_ACCESS_MODE must be demo or account.')
+  const named = mode === 'account'
+  if (named && (!/^[a-f0-9]{64}$/.test(options.sessionKey ?? '') || options.sessionKey === options.accessCode)) {
+    throw new Error('Named-account mode requires an independent 64-character hex GETITALL_SESSION_KEY.')
+  }
+  const demo = typeof options.accessCode === 'string' && options.accessCode.length >= 24
+  const accessEnabled = named || demo
+  const store = createStore(options.dbPath ?? ':memory:', named ? options.sessionKey : demo ? options.accessCode : randomUUID(), options.now)
+  store.accounts.setMode(mode)
+  const authentication = named ? store.accounts : store
   const signInAttempts = new Map()
   const mobileCustomer = actor => {
     const roles = store.roles(actor)
@@ -137,13 +147,19 @@ export function createApp(revision = 'development', options = {}) {
     const cookie = request.headers.cookie?.match(/(?:^|;\s*)getitall_session=([a-f0-9]{64})(?:;|$)/)?.[1]
     const token = mobile ? request.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] : cookie
     const readSession = () => {
-      const current = accessEnabled && token ? store.session(token, channel) : undefined
+      const current = accessEnabled && token ? authentication.session(token, channel) : undefined
       return current && (!mobile || mobileCustomer(current.actor_id)) ? current : undefined
     }
     let session
     const render = (status, title, body) => send(status, htmlType, page(path, session, title, body))
     try {
       checkOrigin(request)
+      const proxied = ['forwarded','x-forwarded-host','x-forwarded-for','x-forwarded-proto']
+        .some(header => request.headers[header] !== undefined)
+      if (named && proxied && (!['GET','HEAD'].includes(request.method) ||
+          !/^(?:\/|\/products|\/services|\/style\.css|\/listing\/[a-z0-9-]{1,50})$/.test(path))) {
+        throw new DomainError(404, 'Private operations require direct sandbox access.')
+      }
       session = readSession()
       let actor = session?.actor_id
       const details = route.match(/^\/activity\/([a-f0-9-]{36})$/)?.[1]
@@ -185,20 +201,28 @@ export function createApp(revision = 'development', options = {}) {
             signInAttempts.set(bucket, window)
           }
           if (window.attempts >= 10) throw new DomainError(429, 'Too many attempts. Try again in a minute.')
-          if (typeof fields.actor !== 'string' || !hasAccessCode(fields.code, options.accessCode) ||
-              (mobile && !mobileCustomer(fields.actor))) {
-            window.attempts += 1
-            throw new DomainError(401, 'Sandbox sign-in failed.')
+          const eligible = candidate => !mobile || mobileCustomer(candidate)
+          let profile, next
+          try {
+            if (named) {
+              const signedIn = await authentication.signIn(fields.login,fields.password,channel,eligible)
+              next = signedIn.token
+            } else {
+              if (typeof fields.actor !== 'string' || !hasAccessCode(fields.code, options.accessCode) || !eligible(fields.actor)) {
+                throw new DomainError(401, 'Sandbox sign-in failed.')
+              }
+              next = store.signIn(fields.actor,channel)
+            }
+            profile = authentication.session(next,channel)
+            if (!profile) throw new DomainError(401, 'Sign-in failed.')
+          } catch (error) {
+            if (error.status === 401) window.attempts += 1
+            throw error
           }
-          const next = store.signIn(fields.actor, channel)
-          if (mobile) {
-            if (token) store.signOut(token, channel)
-            const profile = store.session(next, channel)
-            return json(200, { contract: 1, actor: profile.actor_id, name: profile.name, token: next, csrf: profile.csrf })
-          }
-          if (cookie) store.signOut(cookie)
+          if (token) authentication.signOut(token,channel)
+          if (mobile) return json(200, { contract:1,actor:profile.actor_id,name:profile.name,token:next,csrf:profile.csrf })
           response.setHeader('Set-Cookie', `getitall_session=${next}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`)
-          return api ? json(200, { actor: fields.actor, csrf: store.session(next).csrf }) : redirect('/dashboard')
+          return api ? json(200, { actor:profile.actor_id,csrf:profile.csrf }) : redirect('/dashboard')
         }
 
         session = readSession()
@@ -214,7 +238,7 @@ export function createApp(revision = 'development', options = {}) {
           throw new DomainError(403, 'Action unavailable to mobile customers.')
         }
         if (route === '/sign-out') {
-          store.signOut(token, channel)
+          authentication.signOut(token, channel)
           if (mobile) return json(200, { signedOut: true })
           response.setHeader('Set-Cookie', 'getitall_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0')
           return api ? json(200, { signedOut: true }) : redirect('/')
@@ -307,6 +331,13 @@ export function createApp(revision = 'development', options = {}) {
         '<div class="links"><a href="/products">Browse products</a><a href="/services">Browse services</a></div>')
       if (route === '/sign-in') {
         const enabled = accessEnabled
+        if (named) {
+          if (api) return json(200,{ enabled:true,accessMode:'account',actors:[],...(mobile ? { contract:1 } : {}) })
+          return render(200,'Sign in',form('/sign-in',null,
+            '<label>Login name<input name="login" required autocomplete="username"></label>' +
+            '<label>Passphrase<input name="password" type="password" required autocomplete="current-password"></label>',
+          'Sign in'))
+        }
         if (api) return json(200, { enabled, ...(mobile ? { contract: 1 } : {}),
           actors: enabled ? store.actors().filter(item => !mobile || mobileCustomer(item.id)) : [] })
         const actors = store.actors().map(item => `<option value="${item.id}">${escape(item.name)}</option>`).join('')
@@ -414,8 +445,21 @@ export function createApp(revision = 'development', options = {}) {
     }
   }, 60000)
   holdSweep.unref()
+  let control
+  if (named && options.controlSocket) {
+    app.once('listening',() => {
+      control = createAccountControl(authentication)
+      control.on('error',() => {
+        console.error('Unable to open the private account control socket.')
+        app.close()
+        process.exitCode = 1
+      })
+      control.listen(options.controlSocket,() => chmodSync(options.controlSocket,0o600))
+    })
+  }
   app.on('close', () => {
     clearInterval(holdSweep)
+    if (control?.listening) control.close()
     store.db.close()
   })
   return app
@@ -432,6 +476,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const directory = process.env.STATE_DIRECTORY || '.marketplace'
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  createApp(revision, { dbPath: join(directory, 'sandbox.sqlite'), accessCode: process.env.GETITALL_ACCESS_CODE })
-    .listen(port, '127.0.0.1')
+  const runtime = process.env.RUNTIME_DIRECTORY || directory
+  const app = createApp(revision, {
+    dbPath:join(directory,'sandbox.sqlite'), accessCode:process.env.GETITALL_ACCESS_CODE,
+    accessMode:process.env.GETITALL_ACCESS_MODE, sessionKey:process.env.GETITALL_SESSION_KEY,
+    controlSocket:join(runtime,'identity.sock'),
+  })
+  app.listen(port,'127.0.0.1')
+  process.once('SIGTERM',() => app.close())
 }

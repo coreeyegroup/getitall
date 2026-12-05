@@ -6,7 +6,7 @@ Version 0.5.0 adds a shared Expo/React Native customer app for Android and iOS. 
 
 | Area | Test in the app |
 |---|---|
-| Account | Sign in as Asha or Dev with the private access code. Close and reopen to check session recovery. Save the on-device preference for future alerts and sign out. |
+| Account | In demo mode, sign in as Asha or Dev with the private access code. In named mode, use a provisioned customer login and passphrase with mobile version 0.7.0 or later. Close and reopen to check session recovery. Save the on-device preference for future alerts and sign out. |
 | Shop and cart | Choose a city, browse a listing, update quantity, review the quoted price and hold stock. View the order in Activity. |
 | Appointments | Browse services, hold an eligible time and view its status. After the operator simulates payment, reschedule an eligible visit, review extras, or request support or a replacement visit. |
 | Aftercare | Request a return on a delivered line before settlement, track shipment or appointment milestones, and open a scoped support case. Existing legacy transactions appear in Activity. |

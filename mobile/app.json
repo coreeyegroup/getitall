@@ -3,7 +3,7 @@
     "name": "Get It All Sandbox",
     "slug": "getitall-sandbox",
     "scheme": "getitall-sandbox",
-    "version": "0.5.0",
+    "version": "0.7.0",
     "orientation": "portrait",
     "ios": {
       "bundleIdentifier": "in.getitall.sandbox",

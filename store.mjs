@@ -5,11 +5,13 @@ import { createProductPilot } from './product-pilot.mjs'
 import { createServicePilot } from './service-pilot.mjs'
 import { createRollout } from './rollout.mjs'
 import { createDashboards } from './dashboard-data.mjs'
+import { createAccounts } from './accounts.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
 const serviceMigration = readFileSync(new URL('./db/003-service-pilot.sql', import.meta.url), 'utf8')
 const rolloutMigration = readFileSync(new URL('./db/004-city-rollout.sql', import.meta.url), 'utf8')
+const accountsMigration = readFileSync(new URL('./db/005-named-access.sql', import.meta.url), 'utf8')
 const randomToken = () => randomBytes(32).toString('hex')
 
 export class DomainError extends Error {
@@ -81,6 +83,7 @@ export function createStore(path, sessionKey, now = Date.now) {
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='product_journal'")) db.exec(productMigration)
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='service_journal'")) db.exec(serviceMigration)
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='city_rollout_sample'")) db.exec(rolloutMigration)
+    if (!get("SELECT 1 FROM sqlite_schema WHERE name='identity_event'")) db.exec(accountsMigration)
   })
 
   function audit(actor, city, id, action, detail) {
@@ -153,6 +156,7 @@ export function createStore(path, sessionKey, now = Date.now) {
   return {
     db,
     rollout,
+    accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now }),
     dashboard: createDashboards({ get, all, rollout, fail }),
     product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
     service: createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
@@ -179,7 +183,7 @@ export function createStore(path, sessionKey, now = Date.now) {
     },
     session(token, channel = 'web') {
       return get(`SELECT s.actor_id,s.csrf,a.name FROM session s JOIN actor a ON a.id=s.actor_id
-        WHERE digest=? AND expires>?`, hash(channel === 'mobile' ? 'mobile:' + token : token), Date.now())
+        WHERE digest=? AND expires>? AND (SELECT mode FROM identity_mode WHERE id=1)='demo'`, hash(channel === 'mobile' ? 'mobile:' + token : token), Date.now())
     },
     signOut: (token, channel = 'web') =>
       run('DELETE FROM session WHERE digest=?', hash(channel === 'mobile' ? 'mobile:' + token : token)),

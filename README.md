@@ -4,6 +4,10 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Release 0.7 named sandbox access
+
+[Named access operations](docs/named-access.md) covers enabling individual logins, assigning the existing dashboard accounts, managing passphrases and revoking access. Updating the release preserves the current demo access mode until you switch it.
+
 ## Phase 5 dashboards and city rollout
 
 [Dashboard and city operations guide](docs/city-rollout.md) explains the four private dashboards, the Mysuru rollout rehearsal, approval gates, pause, recovery and capacity testing.

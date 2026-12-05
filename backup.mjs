@@ -22,7 +22,11 @@ try {
   try {
     if (copy.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' ||
         copy.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database check failed')
-    if (mode === 'restore') copy.exec('DELETE FROM session')
+    const hasNamedAccess = Boolean(copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='named_session'").get())
+    if (mode === 'restore') {
+      copy.exec('DELETE FROM session')
+      if (hasNamedAccess) copy.exec('DELETE FROM named_session')
+    }
     receipt = {
       mode,
       integrity: 'ok',
