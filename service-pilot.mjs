@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const moving = ['pending_assignment', 'assigned', 'accepted']
 
-export function createServicePilot({ get, all, run, transaction, has, fail, now }) {
+export function createServicePilot({ get, all, run, transaction, has, fail, now, intake }) {
   const text = (value, max = 240) => {
     const result = value?.trim()
     if (!result || result.length > max) fail(400, `Enter 1–${max} characters.`)
@@ -57,7 +57,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now 
   }
 
   function takeSlot(s, customer, except = '') {
-    if (!s.enabled || !s.approved || s.review !== 'approved' || !s.active || s.start_ms <= now()) {
+    if ((!s.enabled && !except) || !s.approved || s.review !== 'approved' || !s.active || s.start_ms <= now()) {
       fail(409, 'This appointment is unavailable.')
     }
     if (!has(s.provider_id, 'provider', s.city_id, s.org_id)) fail(409, 'The provider no longer has city access.')
@@ -120,6 +120,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now 
   function reserve(actor, fields) {
     const s = slot(fields.slot)
     if (!s || !has(actor, 'customer', s.city_id)) fail(404, 'Service appointment not found.')
+    intake(actor, s.city_id, 'service')
     if (fields.zone !== s.zone || integer(fields.amount, 1, 100000000) !== s.price) fail(409, 'Price or service zone changed.')
     takeSlot(s, actor)
     const id = randomUUID()

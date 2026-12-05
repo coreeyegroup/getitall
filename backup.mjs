@@ -36,6 +36,9 @@ try {
     if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='service_booking'").get()) {
       receipt.service_bookings = copy.prepare('SELECT count(*) AS total FROM service_booking').get().total
     }
+    if (copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='city_rollout'").get()) {
+      receipt.managed_cities = copy.prepare('SELECT count(*) AS total FROM city_rollout').get().total
+    }
   } finally {
     copy.close()
   }

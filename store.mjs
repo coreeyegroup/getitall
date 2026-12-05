@@ -3,10 +3,13 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createProductPilot } from './product-pilot.mjs'
 import { createServicePilot } from './service-pilot.mjs'
+import { createRollout } from './rollout.mjs'
+import { createDashboards } from './dashboard-data.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
 const serviceMigration = readFileSync(new URL('./db/003-service-pilot.sql', import.meta.url), 'utf8')
+const rolloutMigration = readFileSync(new URL('./db/004-city-rollout.sql', import.meta.url), 'utf8')
 const randomToken = () => randomBytes(32).toString('hex')
 
 export class DomainError extends Error {
@@ -77,6 +80,7 @@ export function createStore(path, sessionKey, now = Date.now) {
     // Keep the foundation schema version readable by the previous release.
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='product_journal'")) db.exec(productMigration)
     if (!get("SELECT 1 FROM sqlite_schema WHERE name='service_journal'")) db.exec(serviceMigration)
+    if (!get("SELECT 1 FROM sqlite_schema WHERE name='city_rollout_sample'")) db.exec(rolloutMigration)
   })
 
   function audit(actor, city, id, action, detail) {
@@ -129,6 +133,7 @@ export function createStore(path, sessionKey, now = Date.now) {
       .map(([action]) => action)
   }
 
+  const rollout = createRollout({ get, all, run, transaction, has, fail, now })
   const listingSelect = `SELECT l.*, c.currency, c.timezone, c.zone, o.name AS partner,
     CASE WHEN l.kind='service' AND NOT EXISTS (SELECT 1 FROM service_slot WHERE listing_id=l.id) AND EXISTS (
       SELECT 1 FROM sale s WHERE s.city_id=l.city_id AND s.org_id=l.org_id AND s.kind='service'
@@ -141,12 +146,16 @@ export function createStore(path, sessionKey, now = Date.now) {
         ON r.actor_id=s.provider_id AND r.city_id=l.city_id AND r.org_id=l.org_id
       WHERE s.listing_id=l.id AND s.active=1 AND r.state='approved'
     ))
-      AND (l.slot_start IS NULL OR l.slot_start > ?)`
+      AND NOT EXISTS (SELECT 1 FROM city_rollout r WHERE r.city_id=l.city_id
+      AND ((l.kind='product' AND r.products=0) OR (l.kind='service' AND r.services=0)))
+    AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
   return {
     db,
-    product: createProductPilot({ get, all, run, transaction, has, fail, now }),
-    service: createServicePilot({ get, all, run, transaction, has, fail, now }),
+    rollout,
+    dashboard: createDashboards({ get, all, rollout, fail }),
+    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
+    service: createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate }),
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     cities: () => all('SELECT * FROM city ORDER BY id'),
     cityScope: actor => all(`SELECT c.* FROM city c JOIN grant_scope g ON g.city_id=c.id
@@ -193,6 +202,7 @@ export function createStore(path, sessionKey, now = Date.now) {
       if (enabled !== '0' && enabled !== '1') fail(400, 'Choose a city status.')
       return transaction(() => {
         if (!has(actor, 'operator', id)) fail(403, 'City operations access required.')
+        if (rollout.settings(id)) fail(409, 'Use the Main Admin dashboard to manage this city rollout.')
         run('UPDATE city SET enabled=? WHERE id=?', Number(enabled), id)
         audit(actor, id, null, enabled === '1' ? 'city_enabled' : 'city_paused', 'Sandbox intake changed')
       })
@@ -237,6 +247,7 @@ export function createStore(path, sessionKey, now = Date.now) {
         if (!offer) fail(409, 'This listing is currently unavailable.')
         if (get('SELECT 1 FROM service_slot WHERE listing_id=?', listing)) fail(409, 'Use service pilot booking for this appointment.')
         if (!has(actor, 'customer', offer.city_id)) fail(403, 'Customer access required for this city.')
+        rollout.gate(actor, offer.city_id, offer.kind)
         if (offer.kind === 'service' && get(`SELECT 1 FROM service_booking b JOIN service_slot s ON s.listing_id=b.slot_id
           WHERE b.customer_id=? AND b.state IN ('held','pending_assignment','assigned','accepted','arrived')
             AND s.start_ms < unixepoch(?)*1000 AND s.end_ms > unixepoch(?)*1000`, actor, offer.slot_end, offer.slot_start)) {

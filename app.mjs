@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { createStore, DomainError } from './store.mjs'
 import { productPages } from './product-pages.mjs'
 import { servicePages } from './service-pages.mjs'
+import { dashboardPages, dashboardTitles } from './dashboard-pages.mjs'
 
 const version = readFileSync(new URL('./VERSION', import.meta.url), 'utf8').trim()
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
@@ -32,7 +33,7 @@ const labels = {
 
 function page(path, session, title, body) {
   const navigation = [['/', 'Home'], ['/products', 'Shop'], ['/services', 'Book services'],
-    ...(session ? [['/activity', 'Activity'], ['/workspace', 'Workspace']] : [['/sign-in', 'Sign in']])]
+    ...(session ? [['/activity', 'Activity'], ['/dashboard', 'Dashboard']] : [['/sign-in', 'Sign in']])]
   const nav = navigation.map(([url, label]) => `<a href="${url}"${path === url ? ' aria-current="page"' : ''}>${label}</a>`).join('')
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | Get It All</title>
@@ -94,6 +95,7 @@ function transactionList(rows) {
 
 const productView = productPages({ escape, form, money, date })
 const serviceView = servicePages({ escape, form, money, date })
+const dashboardView = dashboardPages({ escape, form, money, date })
 const mobileReads = new Set(['/health', '/sign-in', '/session', '/activity', '/cart', '/products', '/services'])
 const mobileWrites = new Set(['/sign-in', '/sign-out', '/product-action', '/service-action', '/checkout', '/action'])
 const mobileActions = {
@@ -147,6 +149,7 @@ export function createApp(revision = 'development', options = {}) {
       const details = route.match(/^\/activity\/([a-f0-9-]{36})$/)?.[1]
       const productId = route.match(/^\/product-orders\/([a-f0-9-]{36})$/)?.[1]
       const serviceId = route.match(/^\/service-bookings\/([a-f0-9-]{36})$/)?.[1]
+      const dashboard = route.match(/^\/dashboard\/(admin|distributor|provider|customer)$/)?.[1]
       const offerId = route.match(/^\/listing\/([a-z0-9-]{1,50})$/)?.[1]
       if (mobile) {
         if (request.method === 'POST' && !mobileWrites.has(route) ||
@@ -166,7 +169,7 @@ export function createApp(revision = 'development', options = {}) {
 
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
-        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action'].includes(route)
+        const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action'].includes(route)
         if (!allowed) {
           response.setHeader('Allow', 'GET, HEAD')
           throw new DomainError(405, 'Method not allowed.')
@@ -195,7 +198,7 @@ export function createApp(revision = 'development', options = {}) {
           }
           if (cookie) store.signOut(cookie)
           response.setHeader('Set-Cookie', `getitall_session=${next}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`)
-          return api ? json(200, { actor: fields.actor, csrf: store.session(next).csrf }) : redirect('/workspace')
+          return api ? json(200, { actor: fields.actor, csrf: store.session(next).csrf }) : redirect('/dashboard')
         }
 
         session = readSession()
@@ -233,9 +236,14 @@ export function createApp(revision = 'development', options = {}) {
           const id = store.checkout(actor, fields)
           return api ? json(200, { id }) : redirect('/activity/' + id)
         }
+        if (route === '/rollout-action') {
+          store.rollout.command(actor, fields)
+          const location = '/dashboard/admin?city=' + encodeURIComponent(fields.city)
+          return api ? json(200, { location }) : redirect(location)
+        }
         if (route === '/city') {
           store.setCity(actor, fields.city ?? '', fields.enabled)
-          return api ? json(200, { city: fields.city, enabled: fields.enabled === '1' }) : redirect('/workspace')
+          return api ? json(200, { city: fields.city, enabled: fields.enabled === '1' }) : redirect(fields.dashboard === '1' ? '/dashboard/admin' : '/workspace')
         }
         if (!/^[a-f0-9-]{36}$/.test(fields.id)) throw new DomainError(400, 'Invalid transaction reference.')
         const matched = store.transition(actor, fields.id, fields.action, fields)
@@ -246,6 +254,20 @@ export function createApp(revision = 'development', options = {}) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         response.setHeader('Allow', 'GET, HEAD')
         throw new DomainError(405, 'Method not allowed.')
+      }
+      if (dashboard || route === '/dashboard') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        const choices = store.dashboard.choices(actor)
+        if (!dashboard) {
+          if (api) return json(200, { choices })
+          if (choices.length === 1) return redirect('/dashboard/' + choices[0])
+          return render(200, 'Choose dashboard', choices.length ? dashboardView.chooser(choices) :
+            '<p>This account has no dashboard scope.</p>' + form('/sign-out',session,'','Sign out'))
+        }
+        store.product.expire()
+        store.service.expire()
+        const record = store.dashboard.read(actor,dashboard,url.searchParams.get('city') ?? '')
+        return api ? json(200,record) : render(200,dashboardTitles[dashboard],dashboardView.render(session,record,choices))
       }
       if (serviceId || route === '/service-desk') {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
@@ -356,7 +378,7 @@ export function createApp(revision = 'development', options = {}) {
               (report ? `<p>Sandbox report · ${escape(report.provider_ref)} · ${money(report.amount, sale.currency)}</p>` : '') + '</section>' : ''}`)
         }
         const rows = store.transactions(actor, route === '/activity')
-        const cities = route === '/workspace' ? store.cityScope(actor) : []
+        const cities = route === '/workspace' ? store.cityScope(actor).filter(city => !store.rollout.settings(city.id)) : []
         const roles = store.roles(actor)
         const cityHistory = route === '/workspace' ? store.cityHistory(actor) : []
         if (api) return json(200, { transactions: rows.map(({ request_key, ...row }) => row), cities, roles, cityHistory })

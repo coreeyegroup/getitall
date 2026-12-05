@@ -12,8 +12,9 @@ mkdir -- "$stage"
 install -d -m 0755 "$stage/db"
 install -m 0644 "$checkout/VERSION" "$checkout/app.mjs" "$checkout/store.mjs" \
   "$checkout/backup.mjs" "$checkout/product-pilot.mjs" "$checkout/product-pages.mjs" \
-  "$checkout/service-pilot.mjs" "$checkout/service-pages.mjs" "$checkout/style.css" "$checkout/ops/getitall.service" "$stage/"
-install -m 0644 "$checkout/db/001-foundation.sql" "$checkout/db/002-product-pilot.sql" "$checkout/db/003-service-pilot.sql" "$stage/db/"
+  "$checkout/service-pilot.mjs" "$checkout/service-pages.mjs" \
+  "$checkout/rollout.mjs" "$checkout/dashboard-data.mjs" "$checkout/dashboard-pages.mjs" "$checkout/style.css" "$checkout/ops/getitall.service" "$stage/"
+install -m 0644 "$checkout/db/001-foundation.sql" "$checkout/db/002-product-pilot.sql" "$checkout/db/003-service-pilot.sql" "$checkout/db/004-city-rollout.sql" "$stage/db/"
 printf '%s\n' "$revision" > "$stage/REVISION"
 printf '#!/bin/bash\nexec %q %q\n' "$node" "$release/app.mjs" > "$stage/start"
 chmod 0755 "$stage/start"
@@ -24,3 +25,6 @@ chmod 0755 "$stage/start"
 "$node" --check "$stage/product-pages.mjs"
 "$node" --check "$stage/service-pilot.mjs"
 "$node" --check "$stage/service-pages.mjs"
+"$node" --check "$stage/rollout.mjs"
+"$node" --check "$stage/dashboard-data.mjs"
+"$node" --check "$stage/dashboard-pages.mjs"

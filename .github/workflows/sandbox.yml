@@ -13,6 +13,7 @@ jobs:
         with:
           node-version: 24.22.3
       - run: node --test
+      - run: node ops/rollout-load.mjs 40
       - run: bash -n getitall && bash -n ops/deploy.sh && bash -n ops/package.sh
       - name: Install locked mobile dependencies
         working-directory: mobile

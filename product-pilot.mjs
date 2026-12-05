@@ -5,7 +5,7 @@ const feeFor = (price, quantity) => Math.floor(price / 10) * quantity
 const cartKey = rows => createHash('sha256').update(JSON.stringify(rows.map(row => [row.id, row.quantity, row.price]))).digest('hex')
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
-export function createProductPilot({ get, all, run, transaction, has, fail, now }) {
+export function createProductPilot({ get, all, run, transaction, has, fail, now, intake }) {
   const event = (actor, city, order, action, detail = '') => run(
     'INSERT INTO product_event(order_id,city_id,actor_id,action,detail) VALUES (?,?,?,?,?)', order, city, actor, action, detail)
   const audit = (actor, order, action, detail) => event(actor, order.city_id, order.id, action, detail)
@@ -114,6 +114,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now 
       run('DELETE FROM product_cart WHERE customer_id=? AND listing_id=?', actor, listing.id)
       return
     }
+    intake(actor, listing.city_id, 'product')
     if (!listing.published || !listing.enabled || !listing.approved || listing.review !== 'approved' || listing.units < quantity) {
       fail(409, 'Requested quantity is unavailable.')
     }
@@ -138,6 +139,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now 
     const { rows, quote, total } = currentCart(actor)
     if (!rows.length || quote !== fields.quote) fail(409, 'Cart changed. Review it before checkout.')
     const first = rows[0]
+    intake(actor, first.city_id, 'product')
     if (fields.zone !== first.zone) fail(409, 'The cart is outside your selected delivery zone.')
     for (const row of rows) {
       if (!has(actor, 'customer', row.city_id)) fail(403, 'City customer access required.')

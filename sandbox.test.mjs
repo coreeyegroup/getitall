@@ -128,12 +128,8 @@ test('service: simultaneous claims, decline and reassignment, city pause and fin
   assert.equal(mismatch.sale.state, 'paid_out')
   assert.ok(mismatch.timeline.some(item => item.action === 'reconciliation_mismatch'))
   assert.deepEqual((await result(api('/products?city=mysuru'))).listings, [])
-  await result(otherCity('/city', { city: 'mysuru', enabled: '1' }))
-  assert.equal((await result(api('/products?city=mysuru'))).listings[0].id, 'mysuru-lamp')
-  await result(other('/checkout', order('mysuru-lamp', 139900, 'Vijayanagar')), 403)
-  const secondCity = await result(customer('/checkout', order('mysuru-lamp', 139900, 'Vijayanagar')))
-  await result(operator('/activity/' + secondCity.id), 404)
-  assert.equal((await result(otherCity('/activity/' + secondCity.id))).sale.city_id, 'mysuru')
+  await result(otherCity('/city', { city: 'mysuru', enabled: '1' }), 409)
+  assert.deepEqual((await result(api('/products?city=mysuru'))).listings, [])
 })
 
 test('price and zone guards, checkout replay, cancellation, full refund and access revocation', async t => {
@@ -188,7 +184,7 @@ test('snapshot and restore to a separate database preserve an in-flight order an
   const restored = join(directory, 'restored.sqlite')
   for (const [mode, from, to] of [['snapshot', dbPath, snapshot], ['restore', snapshot, restored]]) {
     const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', mode, from, to], { encoding: 'utf8' }))
-    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0 })
+    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, managed_cities: 1 })
   }
   const duplicate = spawnSync(process.execPath, ['backup.mjs', 'restore', snapshot, restored], { encoding: 'utf8' })
   assert.equal(duplicate.status, 1)
@@ -221,7 +217,7 @@ test('HTML forms carry both journeys through customer and staff handoffs', async
   const customer = client()
   const staff = client()
   const signIn = async (session, actor) => {
-    assert.equal((await session('/sign-in', { actor, code: accessCode })).next, '/workspace')
+    assert.equal((await session('/sign-in', { actor, code: accessCode })).next, '/dashboard')
   }
   function hidden(html) {
     return Object.fromEntries(Array.from(html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g))
@@ -368,7 +364,7 @@ test('packaged Ubuntu launcher preserves state across restart and invalidates se
       if (response?.ok) {
         const health = await response.json()
         assert.equal(health.revision, revision)
-        assert.equal(health.version, '0.5.0')
+        assert.equal(health.version, '0.6.0')
         return { url, child }
       }
       await delay(50)
@@ -722,4 +718,134 @@ test('service pilot: expired hold and late capture, then missed visit, consented
   const host = await start(restored)
   const restoredFinance = await login('finance', host)
   assert.equal((await result(restoredFinance(location))).booking.state, 'refunded')
+})
+
+const rolloutCommand = (client, action, extra = {}) => client('/rollout-action',{ action, city:'mysuru', ...extra })
+const cityPolicy = {
+  zone:'Vijayanagar', products:'1', services:'1', owner:'operator-two',
+  hours:'09:00–18:00 India time', evidence:'Synthetic preflight rehearsal', version:'1',
+}
+
+test('Phase 5: role dashboards scope cities, organizations, and role permissions', async t => {
+  const { login } = await fixture(t)
+  const [buyer, seller, otherSeller, provider, operator, cityOperator, checker] = await Promise.all([
+    login('customer'), login('seller'), login('seller-two'), login('provider'),
+    login('operator'), login('operator-two'), login('launch-review'),
+  ])
+  assert.deepEqual((await result(buyer('/dashboard'))).choices, ['customer'])
+  await result(buyer('/dashboard/admin'), 403)
+  await result(seller('/dashboard/provider'), 403)
+  await result(provider('/dashboard/customer'), 403)
+  await result(operator('/dashboard/admin?city=mysuru'), 404)
+  await result(cityOperator('/dashboard/admin?city=bengaluru'), 404)
+  const primary = await result(operator('/dashboard/admin'))
+  assert.equal(primary.rollouts.length, 0)
+  assert.deepEqual(primary.cities.map(c => c.id), ['bengaluru'])
+  const reviewer = await result(checker('/dashboard/admin'))
+  assert.equal(reviewer.rollouts[0].city_id, 'mysuru')
+  assert.deepEqual(reviewer.product, [])
+  assert.deepEqual(reviewer.services, [])
+  assert.equal(reviewer.rollouts[0].customers.length, 0)
+  const cedar = await result(seller('/dashboard/distributor'))
+  assert.deepEqual(cedar.inventory.map(row => row.id).sort(), ['lamp','tools'])
+  const west = await result(otherSeller('/dashboard/distributor?city=mysuru'))
+  assert.deepEqual(west.inventory.map(row => row.id), ['mysuru-lamp'])
+  await result(seller('/dashboard/distributor?city=mysuru'), 404)
+  assert.ok((await result(provider('/dashboard/provider'))).upcoming.length)
+})
+
+test('Phase 5: approve Mysuru rollout, rehearse both categories, widen intake, pause and preserve handoffs', async t => {
+  const { login, api, dbPath, directory, start } = await fixture(t)
+  const [buyer, outsider, seller, provider, ops, checker, maker, financeReviewer, wrongOps] = await Promise.all([
+    login('customer'),login('customer-two'),login('seller-two'),login('provider-mysuru'),login('operator-two'),
+    login('launch-review'),login('finance'),login('finance-review'),login('operator'),
+  ])
+  await result(rolloutCommand(wrongOps,'save_policy',cityPolicy),403)
+  await result(rolloutCommand(ops,'save_policy',cityPolicy))
+  await result(rolloutCommand(ops,'save_policy',cityPolicy),409)
+  await result(rolloutCommand(ops,'request_rollout'),409)
+  const providerScope = { city:'mysuru',org:'field' }
+  await result(serviceCommand(provider,'apply_provider',{ ...providerScope,note:'Synthetic Mysuru service qualifications' }))
+  assert.equal((await result(ops('/dashboard/admin?city=mysuru'))).approvals[0].kind,'Service provider')
+  await result(serviceCommand(ops,'review_provider',{ ...providerScope,provider:'provider-mysuru',decision:'approved' }))
+  await result(serviceCommand(provider,'publish_package',{ ...providerScope,name:'Mysuru pilot visit',note:'Synthetic visit',minutes:'60',price:'50000' }))
+  const offer = (await result(provider('/service-desk'))).packages.find(p => p.name === 'Mysuru pilot visit')
+  const local = new Date(Date.now()+4*86400000+19800000).toISOString().slice(0,11)
+  for (const time of ['10:00','12:00']) await result(serviceCommand(provider,'publish_slot',{ ...providerScope,package:offer.id,start:local+time }))
+  await result(rolloutCommand(ops,'request_rollout'))
+  await result(rolloutCommand(ops,'approve_rollout'),403)
+  await result(rolloutCommand(checker,'approve_rollout'))
+  let roll = (await result(ops('/dashboard/admin?city=mysuru'))).rollouts[0]
+  assert.equal(roll.mode,'invite')
+  await result(rolloutCommand(ops,'request_rollout'),409)
+  await result(rolloutCommand(ops,'invite_rehearsal',{ note:'Missing transactions' }),409)
+  await result(productCommand(outsider,'cart_item',{ listing:'mysuru-lamp',quantity:'1' }),403)
+  const slots = (await result(api('/services?city=mysuru'))).listings
+  assert.equal(slots.length,2)
+  await result(bookService(outsider,slots[0].id,{ zone:'Vijayanagar',amount:'50000' }),403)
+  await result(outsider('/checkout',order('mysuru-lamp',139900,'Vijayanagar')),403)
+
+  await result(productCommand(buyer,'cart_item',{ listing:'mysuru-lamp',quantity:'1' }))
+  const productLocation = (await result(productCommand(buyer,'hold_cart',{ ...await cartHold(buyer),zone:'Vijayanagar' }))).location
+  const product = orderId(productLocation)
+  await result(productCommand(ops,'capture_payment',{ order:product,reference:randomUUID(),amount:'139900',currency:'INR' }))
+  let line = (await result(seller(productLocation))).lines[0]
+  await result(productCommand(seller,'ship_product',{ order:product,line:line.id,quantity:'1',reference:'MYSURU-REHEARSAL' }))
+  line = (await result(seller(productLocation))).lines[0]
+  await result(productCommand(seller,'deliver_product',{ order:product,line:line.id,reference:line.shipments[0].id }))
+  await result(productCommand(maker,'prepare_settlement',{ order:product }))
+  await result(productCommand(financeReviewer,'approve_settlement',{ order:product }))
+  const p = (await result(maker(productLocation))).payout
+  await result(productCommand(maker,'match_settlement',{ order:product,reference:p.provider_ref,currency:'INR',amount:String(p.amount) }))
+
+  const serviceLocation = (await result(bookService(buyer,slots[0].id,{ zone:'Vijayanagar',amount:'50000' }))).location
+  const service = orderId(serviceLocation)
+  await result(serviceCapture(ops,service,{ amount:'50000' }))
+  await result(serviceCommand(ops,'assign',{ booking:service }))
+  await result(serviceCommand(provider,'accept',{ booking:service }))
+  await result(serviceCommand(provider,'arrive',{ booking:service }))
+  await result(serviceCommand(provider,'complete',{ booking:service,note:'Mysuru synthetic service complete' }))
+  await result(serviceCommand(maker,'prepare_payout',{ booking:service }))
+  await result(serviceCommand(financeReviewer,'approve_payout',{ booking:service }))
+  const s = (await result(maker(serviceLocation))).payout
+  await result(serviceCommand(maker,'reconcile_payout',{ booking:service,reference:s.reference,currency:'INR',amount:String(s.amount) }))
+
+  await result(rolloutCommand(ops,'invite_rehearsal',{ note:'Product and service reconciled' }))
+  await result(rolloutCommand(ops,'request_rollout'))
+  await result(rolloutCommand(checker,'approve_rollout'))
+  roll = (await result(ops('/dashboard/admin?city=mysuru'))).rollouts[0]
+  assert.equal(roll.mode,'open')
+  await result(productCommand(outsider,'cart_item',{ listing:'mysuru-lamp',quantity:'1' }))
+  const outstanding = (await result(productCommand(outsider,'hold_cart',{ ...await cartHold(outsider),zone:'Vijayanagar' }))).location
+  const heldVisit = (await result(bookService(outsider,slots[1].id,{ zone:'Vijayanagar',amount:'50000' }))).location
+  await result(rolloutCommand(ops,'pause',{ note:'Sandbox capacity drill' }))
+  assert.deepEqual((await result(api('/products?city=mysuru'))).listings,[])
+  assert.deepEqual((await result(api('/services?city=mysuru'))).listings,[])
+  await result(bookService(outsider,slots[1].id,{ zone:'Vijayanagar',amount:'50000' }),409)
+  await result(productCommand(ops,'capture_payment',{ order:orderId(outstanding),reference:randomUUID(),amount:'139900',currency:'INR' }))
+  assert.equal((await result(seller(outstanding))).order.state,'paid')
+  await result(serviceCapture(ops,orderId(heldVisit),{ amount:'50000' }))
+  await result(serviceCommand(ops,'assign',{ booking:orderId(heldVisit) }))
+  assert.equal((await result(provider(heldVisit))).booking.state,'assigned')
+  assert.equal((await result(outsider('/dashboard/customer?city=mysuru'))).product[0].href,outstanding)
+  assert.equal((await result(buyer('/dashboard/customer?city=mysuru'))).product[0].href,productLocation)
+  assert.equal((await result(ops('/dashboard/admin?city=mysuru'))).rollouts[0].history[0].action,'pause')
+  await result(wrongOps(outstanding),404)
+  const copy = join(directory, 'rollout-restore.sqlite')
+  const receipt = JSON.parse(execFileSync(process.execPath,['backup.mjs','restore',dbPath,copy],{ encoding:'utf8' }))
+  assert.equal(receipt.managed_cities,1)
+  const host = await start(copy)
+  const restoredOps = await login('operator-two',host)
+  assert.equal((await result(restoredOps('/dashboard/admin?city=mysuru'))).rollouts[0].mode,'paused')
+  assert.equal((await result(restoredOps(outstanding))).order.state,'paid')
+  assert.equal((await result(restoredOps(heldVisit))).booking.state,'assigned')
+
+  await result(rolloutCommand(ops,'save_policy',{ ...cityPolicy,version:'2',services:'0' }))
+  await result(productCommand(seller,'edit_product',{ city:'mysuru',org:'west',listing:'mysuru-lamp',
+    price:'139900',published:'1',units:'2' }))
+  await result(rolloutCommand(ops,'request_rollout'))
+  await result(rolloutCommand(checker,'approve_rollout'))
+  assert.equal((await result(api('/products?city=mysuru'))).listings.length,1)
+  assert.deepEqual((await result(api('/services?city=mysuru'))).listings,[])
+  await result(rolloutCommand(ops,'invite_rehearsal',{ note:'Prior policy evidence cannot be reused' }),409)
 })

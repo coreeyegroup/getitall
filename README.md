@@ -4,6 +4,10 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Phase 5 dashboards and city rollout
+
+[Dashboard and city operations guide](docs/city-rollout.md) explains the four private dashboards, the Mysuru rollout rehearsal, approval gates, pause, recovery and capacity testing.
+
 ## Phase 4 mobile pilot
 
 [Mobile pilot setup and test checklist](docs/mobile-pilot.md) covers Android and iOS builds, private connectivity and the supported customer journeys.
