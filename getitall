@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+case "${1:-}" in
+  install|update) [[ $# == 1 ]] || exit 2 ;;
+  --help|-h) printf 'Usage: bash ./getitall install|update\n'; exit ;;
+  *) printf 'Usage: bash ./getitall install|update\n' >&2; exit 2 ;;
+esac
+[[ $EUID != 0 ]] || { echo 'Run as your normal checkout user with sudo access.' >&2; exit 1; }
+[[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || { echo 'Check out main first.' >&2; exit 1; }
+exec 9>"$(git rev-parse --git-path getitall.lock)"
+flock -n 9 || { echo 'Another Get It All release is in progress.' >&2; exit 1; }
+[[ -z "$(git status --porcelain)" ]] || { echo 'Commit or move local checkout changes first.' >&2; exit 1; }
+git fetch --no-tags origin refs/heads/main
+target="$(git rev-parse FETCH_HEAD)"
+git merge-base --is-ancestor HEAD "$target" || { echo 'Checkout is ahead of or diverges from origin main.' >&2; exit 1; }
+git merge --ff-only "$target"
+sudo bash ./ops/deploy.sh "$PWD" "$target"

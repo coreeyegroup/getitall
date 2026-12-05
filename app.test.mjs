@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { after, before, test } from 'node:test'
+import { createApp } from './app.mjs'
+
+const revision = '7'.repeat(40)
+const app = createApp(revision)
+let base
+
+before(async () => {
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  base = `http://127.0.0.1:${app.address().port}`
+})
+
+after(async () => {
+  await new Promise((resolve, reject) => app.close(error => error ? reject(error) : resolve()))
+})
+
+test('identifies the running commit and sandbox', async () => {
+  const response = await fetch(`${base}/health`)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    project: 'getitall', status: 'ok', mode: 'sandbox', version: '0.1.0', revision,
+  })
+})
+
+test('navigates to the sample products and services', async () => {
+  const home = await fetch(base)
+  assert.equal(home.status, 200)
+  const html = await home.text()
+  assert.match(html, /href="\/products"/)
+  assert.match(html, /href="\/services"/)
+  for (const [path, expected] of [['/products', 'Desk lamp'], ['/services', 'Appliance setup']]) {
+    const response = await fetch(base + path)
+    assert.equal(response.status, 200)
+    assert.match(await response.text(), new RegExp(expected))
+  }
+  const stylesheet = await fetch(base + '/style.css')
+  assert.equal(stylesheet.status, 200)
+  assert.match(stylesheet.headers.get('content-type'), /^text\/css/)
+})
+
+test('handles HEAD, unsupported methods, and unknown paths', async () => {
+  const head = await fetch(base + '/health', { method: 'HEAD' })
+  assert.equal(head.status, 200)
+  assert.equal(await head.text(), '')
+  const post = await fetch(base + '/products', { method: 'POST' })
+  assert.equal(post.status, 405)
+  assert.equal(post.headers.get('allow'), 'GET, HEAD')
+  const missing = await fetch(base + '/missing')
+  assert.equal(missing.status, 404)
+  assert.match(await missing.text(), /Back to home/)
+})
