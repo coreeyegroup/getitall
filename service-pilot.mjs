@@ -13,7 +13,7 @@ import { serviceBookingStatus } from './lifecycle.mjs'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const moving = ['pending_assignment', 'assigned', 'accepted']
 
-export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, availability, fulfilment, partners, taxes }) {
+export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, availability, fulfilment, partners, taxes, gateways }) {
   const pay = (b, to, options) => payments.transition('service_booking', b.id, to, options)
   const text = (value, max = 240) => {
     const result = value?.trim()
@@ -153,6 +153,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       id, actor, s.city_id, s.org_id, s.listing_id, s.zone, s.currency, s.price, now() + 10 * 60000)
     commission.snapshot('service_booking', id, rate)
     payments.open({ kind: 'service_booking', id, city: s.city_id, amount: s.price, currency: s.currency, actor })
+    gateways.start('service_booking', id, { city: s.city_id, category: catalogue.categoryOfPackage(s.package_id) })
     addEvent(actor, id, 'appointment_held')
     return '/service-bookings/' + id
   }
@@ -179,7 +180,10 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       if (!['held','expired','cancelled'].includes(b.state)) fail(409, 'This appointment already has a payment outcome.')
       post(b, 'capture', 'simulated_clearing', 'customer_funds', amount)
       pay(b, 'captured', { actor, reference: f.reference })
-      if (b.state === 'held' && b.hold_until > now()) state(b, 'pending_assignment')
+      if (b.state === 'held' && b.hold_until > now()) {
+        state(b, 'pending_assignment')
+        gateways.afterCapture('service_booking', b.id, { recipient: 'org:' + b.org_id, share: amount - feeFor(amount, 1, commission.rateOf('service_booking', b.id)) })
+      }
       else {
         if (b.state === 'held') release(b)
         state(b, 'late_refunded')
@@ -302,14 +306,24 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       const fee = feeFor(amount, 1, commission.rateOf('service_booking', b.id))
       post(b, 'earn', 'customer_funds', 'provider_payable', amount - fee)
       post(b, 'earn', 'customer_funds', 'commission', fee, 2)
-      run("INSERT INTO service_payout VALUES (?,?,?,NULL,NULL,'prepared')", b.id, amount - fee, actor)
+      // Statutory amounts are kept back from the payout and owed onward (DEC-25): TCS, TDS, s.9(5) GST.
+      const kept = taxes.withholding('service_booking', b.id)
+      const withheld = kept.tcs + kept.tds + kept.gst_9_5
+      if (withheld >= amount - fee) fail(409, 'Statutory amounts exceed the payable. Finance review required.')
+      post(b, 'withholding', 'provider_payable', 'tcs_payable', kept.tcs, 1)
+      post(b, 'withholding', 'provider_payable', 'tds_payable', kept.tds, 2)
+      post(b, 'withholding', 'provider_payable', 'gst_9_5_payable', kept.gst_9_5, 3)
+      run("INSERT INTO service_payout VALUES (?,?,?,NULL,NULL,'prepared')", b.id, amount - fee - withheld, actor)
     } else if (action === 'approve_payout') {
       if (p?.state !== 'prepared' || unsettledIssue(b)) fail(409, 'The payout is unavailable or has an open exception.')
       if (p.maker === actor) fail(403, 'A different finance actor must approve the payout.')
       const hold = partners.payoutHold(b.org_id)
       if (hold) fail(409, hold)
       post(b, 'payout', 'provider_payable', 'simulated_clearing', p.amount)
-      run("UPDATE service_payout SET state='submitted',checker=?,reference=? WHERE booking_id=?", actor, 'service-' + randomUUID(), b.id)
+      const reference = 'service-' + randomUUID()
+      run("UPDATE service_payout SET state='submitted',checker=?,reference=? WHERE booking_id=?", actor, reference, b.id)
+      gateways.instruct('service_booking', b.id, { recipient: 'org:' + b.org_id, amount: p.amount,
+        withheld: taxes.posted('service_booking', b.id), reference, actor })
     } else if (action === 'reverse_payout') {
       if (!p || !['submitted','mismatch','reconciled'].includes(p.state) || f.reference !== p.reference) fail(409, 'An issued payout reference is required.')
       if (actor === p.maker) fail(403, 'A different finance actor must record the reversal.')
@@ -399,8 +413,18 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
     return pkg && { ...pkg, category_id: catalogue.categoryOfPackage(pkg.id), times: openTimes(pkg) }
   }
 
+  // A provider's verified webhook (gateways.mjs), inside its transaction: the same capture an operator would record.
+  function providerCapture(id, fields) {
+    const b = get('SELECT * FROM service_booking WHERE id=?', id)
+    if (!b) return
+    capture(null, b, 'capture_payment', fields)
+    fulfilment.syncVisit(id)
+    taxes.sync('service_booking', id)
+    gateways.sync('service_booking', id)
+  }
+
   return {
-    expire, slot, packages, servicePackage,
+    expire, slot, packages, servicePackage, providerCapture,
     command(actor, { commandId, csrf, ...fields }) {
       if (!uuid.test(commandId ?? '')) fail(400, 'A service command UUID is required.')
       const hash = createHash('sha256').update(JSON.stringify(Object.entries(fields).sort())).digest('hex')
@@ -416,6 +440,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
         if (booking) {
           fulfilment.syncVisit(booking)
           taxes.sync('service_booking', booking)
+          gateways.sync('service_booking', booking)
         }
         run('INSERT INTO service_command VALUES (?,?,?,?)', actor, commandId, hash, location)
         return location

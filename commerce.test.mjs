@@ -83,7 +83,7 @@ test('migration ledger: ordered, recorded once, tamper-evident, and user_version
   createStore(path, 'k'.repeat(32)).db.close()
   createStore(path, 'k'.repeat(32)).db.close()
   const db = new DatabaseSync(path)
-  assert.deepEqual(db.prepare('SELECT number FROM schema_migration ORDER BY number').all().map(row => row.number), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+  assert.deepEqual(db.prepare('SELECT number FROM schema_migration ORDER BY number').all().map(row => row.number), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1)
   assert.equal(db.prepare("SELECT count(*) AS n FROM category WHERE id='lighting'").get().n, 1)
   db.prepare("UPDATE schema_migration SET sha256='0' WHERE number=8").run()

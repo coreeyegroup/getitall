@@ -13,7 +13,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | G-04 | Each service time slot is stored as a listing row. | **closed for customers** (0.11.0) | Providers publish windows; customers browse packages and pick a time; the appointment row is created at booking (DEC-15). The listing row behind an appointment remains internally for bookings and rollback. `fulfilment.test.mjs` › availability. |
 | G-05 | No tax (GST), invoices or credit notes. | **partly closed** (0.13.0) | Tax rules per category, tax invoices and bills of supply, credit notes, commission invoices and payout statements (DEC-19–21). `taxes.test.mjs`. Next: owner answer to O-3; CA review of codes, rates and layouts; withhold TCS/TDS/s.9(5) GST from payouts (stage 4); B2B invoices with the buyer's GSTIN; e-invoicing (IRN) above the turnover threshold; GSTR-1/GSTR-8 exports; legacy pre-0.9 sales are not invoiced. |
 | G-06 | No seller or professional self-onboarding (KYC, bank details, documents). | **partly closed** (0.12.0) | Partner staff enter business details, PAN, GST, bank account and documents at `/partner`; city operators verify each part against an accepted document at `/partner-review`; first approval waits for verification (DEC-17); payouts hold after a bank change (DEC-18). `partners.test.mjs`. Next: account creation still by a platform admin (invite-only pilot); automated PAN/GSTIN/bank checks; per-person background checks for professionals (after O-4); document retention rules (DPDP); back up `documents/` with the database. |
-| G-07 | No real payments or split settlement. | open | Stage 4, after O-2. Provider adapter behind payments.mjs; webhooks idempotent by provider event ID. |
+| G-07 | No real payments or split settlement. | **partly closed** (0.15.0, sandbox) | Every provider behind one contract, routing per city and category, safe failover, signed idempotent webhooks, split instructions, statutory withholding, daily reconciliation (DEC-23–25). `gateways.test.mjs`. Next: certify each adapter in the provider's sandbox; live credentials and mode (owner approval); refunds through the provider; break resolution; public webhook ingress. |
 | G-08 | Mixed product + service cart, multi-seller cart. | open | After O-1. Payment model already supports several charges. |
 | G-09 | Schema applied by table-existence checks; no record of which file ran. | **closed** (0.9.0) | `migrate.mjs` ledger with SHA-256. `commerce.test.mjs` › migration ledger. |
 | G-10 | No engineering rulebook, decision or gap register, release check. | **closed** (0.9.0) | `AGENTS.md`, `docs/DECISIONS.md`, this file, `ops/release-check.mjs` in CI. |
@@ -31,7 +31,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | 3a · Partner onboarding (0.12.0) | Business profile, PAN/GSTIN, bank account, documents, verification, payout hold (G-06 partly; DEC-17, DEC-18). | **delivered** |
 | 3b · Tax and invoices (0.13.0) | GST rules, invoices, credit notes, commission invoices, payout statements (G-05 partly; DEC-19–21). | **delivered** (O-3 on the recommended default) |
 | 3c · Inventory locations (0.14.0) | Stock by location, append-only stock ledger, promised units, ship from a location (G-13 partly; DEC-22). | **delivered** |
-| 4 · Real money | Payment provider adapter and split settlement (G-07); payout files; reconciliation against provider reports. | planned, needs O-2 |
+| 4 · Real money (0.15.0) | Every provider behind one contract, routing and failover, webhooks, split settlement with withholding, reconciliation (G-07 partly; DEC-23–25). | **delivered in sandbox**; live needs owner approval |
 
 ## Owner decisions still open
 
@@ -39,7 +39,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 |---|---|---|
 | O-1 | Mixed product and service cart? Multi-seller cart? | Separate checkouts, one seller per cart (DEC-9). |
 | O-8 | Supplier vs distributor model. | **Decided 5 Dec 2026** with the blueprint: DEC-10, DEC-11. |
-| O-2 | Payment aggregator with split settlement (Razorpay Route, Cashfree Easy Split, PayU, other)? | Simulator; provider-neutral model (DEC-8). |
+| O-2 | Payment aggregator with split settlement (Razorpay Route, Cashfree Easy Split, PayU, other)? | **Decided 6 Dec 2026**: all of them, selectable per city and category (DEC-23). |
 | O-3 | Which legal entity issues invoices (marketplace or seller), and for services? | Follow GST law per line (DEC-19); asked on 6 Dec 2026. |
 | O-4 | How service professionals are classified (employee, contractor, partner business). | Partner organisation per provider, as in 0.8.0. |
 | O-5 | Launch city and first categories. | Synthetic Bengaluru/Mysuru and seeded categories; all configurable. |
@@ -55,4 +55,5 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | MW-4 | 0.12.0 | Stage 3a: partner onboarding and verification, payout hold after a bank change. |
 | MW-5 | 0.13.0 | Stage 3b: GST rules, invoices, credit notes, commission invoices, payout statements. |
 | MW-6 | 0.14.0 | Stage 3c: stock locations, stock ledger, ship from a location. |
+| MW-7 | 0.15.0 | Stage 4: every payment provider behind one contract, routing, failover, webhooks, split settlement, reconciliation. |
 | MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |

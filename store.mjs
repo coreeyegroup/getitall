@@ -28,6 +28,7 @@ import { createAvailability } from './availability.mjs'
 import { createPartners } from './partners.mjs'
 import { createTaxes } from './taxes.mjs'
 import { createInventory } from './inventory.mjs'
+import { createGateways } from './gateways.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
@@ -123,6 +124,8 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
   const availability = createAvailability({ get, all, run, fail, now })
   const taxes = createTaxes({ get, all, run, fail, now, catalogue })
   const inventory = createInventory({ get, all, run, transaction, fail, now, has })
+  const gateways = createGateways({ get, all, run, transaction, fail, now, has, catalogue, payments, secretKey: sessionKey,
+    isAdmin: actor => Boolean(actor && get('SELECT 1 FROM platform_admin WHERE actor_id=?', actor)) })
   const partners = createPartners({ get, all, run, transaction, fail, now,
     documentDir: documentDir ?? (path === ':memory:' ? mkdtempSync(join(tmpdir(), 'getitall-documents-')) : join(dirname(path), 'documents')) })
   transaction(() => {
@@ -133,6 +136,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     fulfilment.backfill()
     taxes.backfill()
     inventory.backfill()
+    gateways.backfill()
   })
 
   function audit(actor, city, id, action, detail) {
@@ -203,7 +207,10 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
   const dashboard = createDashboards({ get, all, rollout, fail })
-  const service = createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, availability, fulfilment, partners, taxes })
+  const service = createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, availability, fulfilment, partners, taxes, gateways })
+  const product = createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment, partners, taxes, inventory, gateways })
+  gateways.register('product_order', { capture: product.providerCapture, fail: product.providerFailure })
+  gateways.register('service_booking', { capture: service.providerCapture })
   const suppliers = createSuppliers({ get, all, run, transaction, fail, now, catalogue })
   const settings = createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment, taxes })
   return {
@@ -211,12 +218,13 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     rollout,
     accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength,adminEligible:actor => dashboard.choices(actor).includes('admin') }),
     dashboard,
-    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment, partners, taxes, inventory }),
+    product,
     service,
     fulfilment,
     partners,
     taxes,
     inventory,
+    gateways,
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     organizations: () => all('SELECT id,name FROM organization ORDER BY name'),
     cities: () => all('SELECT * FROM city ORDER BY id'),

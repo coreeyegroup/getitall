@@ -19,6 +19,7 @@ import { settingsPages } from './settings-pages.mjs'
 import { partnerPages } from './partner-pages.mjs'
 import { taxPages, DOCUMENT_TITLES } from './tax-pages.mjs'
 import { inventoryPages } from './inventory-pages.mjs'
+import { gatewayPages } from './gateway-pages.mjs'
 import { MAX_DOCUMENT_BYTES } from './partners.mjs'
 import { createAccountControl } from './account-control.mjs'
 import { createAccessGateway } from './access-gateway.mjs'
@@ -64,7 +65,7 @@ function form(target, session, controls, label, fields = {}) {
   return `<form method="post" action="${target}">${hidden}${controls}<button>${label}</button></form>`
 }
 
-async function readBody(request, api) {
+async function readBody(request, api, limit = 8192) {
   const type = request.headers['content-type']?.split(';')[0]?.trim()
   if (type !== (api ? 'application/json' : 'application/x-www-form-urlencoded')) {
     throw new DomainError(415, 'Unsupported request format.')
@@ -73,7 +74,7 @@ async function readBody(request, api) {
   let size = 0
   for await (const chunk of request) {
     size += chunk.length
-    if (size > 8192) throw new DomainError(413, 'Request too large.')
+    if (size > limit) throw new DomainError(413, 'Request too large.')
     chunks.push(chunk)
   }
   const raw = Buffer.concat(chunks).toString('utf8')
@@ -116,6 +117,7 @@ const settingsView = settingsPages({ escape, form, money, date })
 const partnerView = partnerPages({ escape, form, date })
 const taxView = taxPages({ escape, form, money, date })
 const inventoryView = inventoryPages({ escape, form, date })
+const gatewayView = gatewayPages({ escape, form, money, date })
 const words = key => String(key ?? '').replaceAll('_', ' ')
 // Order or booking, fulfilment or visit, and payment are separate answers (DEC-6).
 function statusPanel(status, payments, currency) {
@@ -176,6 +178,7 @@ export function createApp(revision = 'development', options = {}) {
       ...(store.roles(actor).includes('operator') ? [['/operations', 'Control tower'], ['/partner-review', 'Partner verification']] : []),
       ...(store.partners.memberOrgs(actor).length ? [['/partner', 'Business verification']] : []),
       ...(store.roles(actor).some(role => ['seller', 'operator'].includes(role)) ? [['/inventory', 'Stock and locations']] : []),
+      ...(store.settings.isAdmin(actor) || store.roles(actor).some(role => ['operator', 'finance'].includes(role)) ? [['/payments-setup', 'Payment providers']] : []),
       ['/tax', 'Invoices and statements'],
     ]
     return links.length ? `<div class="links">${links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</div>` : ''
@@ -243,6 +246,21 @@ export function createApp(revision = 'development', options = {}) {
           !/^(?:\/|\/products|\/services|\/style\.css|\/listing\/[a-z0-9-]{1,50})$/.test(path))) {
         throw new DomainError(404, 'Private operations require direct sandbox access.')
       }
+      // Provider webhooks (stage 4): no session or CSRF; the provider's signature on the raw body is the check
+      // (gateways.mjs). Direct (loopback) access only in the sandbox, like every other private route.
+      const webhook = api && !mobile && route.match(/^\/payment-webhook\/([a-z_]{1,32})$/)?.[1]
+      if (webhook) {
+        if (request.method !== 'POST') throw new DomainError(405, 'Method not allowed.')
+        const chunks = []
+        let size = 0
+        for await (const chunk of request) {
+          size += chunk.length
+          if (size > 65536) throw new DomainError(413, 'Request too large.')
+          chunks.push(chunk)
+        }
+        const outcome = store.gateways.receive(webhook, Buffer.concat(chunks).toString('utf8'), request.headers)
+        return json(outcome.status, outcome.body)
+      }
       session = readSession()
       let actor = session?.actor_id
       const details = route.match(/^\/activity\/([a-f0-9-]{36})$/)?.[1]
@@ -273,7 +291,7 @@ export function createApp(revision = 'development', options = {}) {
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
         const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action', '/commission-action',
-          '/settings-action', '/supplier-action', '/partner-action', '/partner-document', '/inventory-action'].includes(route)
+          '/settings-action', '/supplier-action', '/partner-action', '/partner-document', '/inventory-action', '/payments-action'].includes(route)
         if (!allowed) {
           response.setHeader('Allow', 'GET, HEAD')
           throw new DomainError(405, 'Method not allowed.')
@@ -305,7 +323,8 @@ export function createApp(revision = 'development', options = {}) {
             { name: file.name, bytes: Buffer.from(await file.arrayBuffer()) })
           return api ? json(200, { location }) : redirect(location)
         }
-        const fields = await readBody(request, api)
+        // Provider reports pasted for reconciliation can be larger than an ordinary form.
+        const fields = await readBody(request, api, route === '/payments-action' ? 131072 : 8192)
         if (signIn) {
           if (!accessEnabled) throw new DomainError(503, 'Sandbox sign-in is disabled. Configure the local access code.')
           const now = Date.now()
@@ -363,6 +382,10 @@ export function createApp(revision = 'development', options = {}) {
         }
         if (route === '/commission-action') {
           const location = store.commission.command(actor, fields)
+          return api ? json(200, { location }) : redirect(location)
+        }
+        if (route === '/payments-action') {
+          const location = store.gateways.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
         }
         if (route === '/inventory-action') {
@@ -452,6 +475,11 @@ export function createApp(revision = 'development', options = {}) {
         store.service.expire()
         const cities = store.fulfilment.atRisk(actor)
         return api ? json(200, { cities }) : render(200, 'Control tower', controlTower(cities))
+      }
+      if (route === '/payments-setup') {
+        if (!session) throw new DomainError(401, 'Sign in to continue.')
+        const record = store.gateways.view(actor)
+        return api ? json(200, record) : render(200, 'Payment providers', gatewayView.view(session, record))
       }
       if (route === '/inventory') {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')

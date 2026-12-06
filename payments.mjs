@@ -6,7 +6,7 @@
  *   refund or a second charge (service extras) had no state of its own (gap G-03).
  * Purpose: keep the money side separate. Every charge is a payment row (subject, purpose, amount, captured,
  *   refunded, state) and every change appends a payment_event in the caller's transaction.
- * Responsibilities: open a payment, move it through PAYMENT_MACHINE, apply full or partial refunds, backfill
+ * Responsibilities: open a payment, record its provider (chosen by gateways.mjs), move it through PAYMENT_MACHINE, apply full or partial refunds, backfill
  *   payments for records written before 0.9.0, and reconcile payments an older release left behind after a rollback.
  * Must never: move a payment along a transition the machine does not list; refund more than was captured; open its
  *   own transaction (callers already hold one); use floating point for money (integers in minor units only).
@@ -157,13 +157,20 @@ export function createPayments({ get, all, run, fail, now }) {
     return corrected
   }
 
+  // gateways.mjs records which provider carries a payment (stage 4). The money state itself never changes here.
+  function assignProvider(paymentId, provider) {
+    const payment = get('SELECT * FROM payment WHERE id=?', paymentId)
+    if (!payment || payment.provider === provider) return
+    run('UPDATE payment SET provider=?, updated_ms=? WHERE id=?', provider, now(), paymentId)
+  }
+
   const visible = row => ({
     purpose: row.purpose, amount: row.amount, currency: row.currency, provider: row.provider, state: row.state,
     captured: row.captured, refunded: row.refunded,
   })
 
   return {
-    open, transition, refund, refundAll, backfill, reconcile, find,
+    open, transition, refund, refundAll, backfill, reconcile, find, assignProvider,
     list: (kind, id) => all('SELECT * FROM payment WHERE subject_kind=? AND subject_id=? ORDER BY created_ms, rowid', kind, id).map(visible),
     events: (kind, id) => all(`SELECT p.purpose, e.from_state, e.to_state, e.amount, e.reference, e.source, e.created_ms
       FROM payment_event e JOIN payment p ON p.id=e.payment_id WHERE p.subject_kind=? AND p.subject_id=? ORDER BY e.id`, kind, id),
