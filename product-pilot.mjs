@@ -2,7 +2,8 @@
  * product-pilot.mjs · Product orders: seller review, listings and stock, cart, held checkout, payment simulation, shipments, returns, settlement.
  *
  * Purpose: Own product_* tables and product listing price/stock; call catalogue, commission and payments inside each idempotent command transaction.
- * Must never: write payment state directly (payments.mjs owns it), change a committed line's commission, or release a payout without a second finance actor.
+ * Must never: write payment state directly (payments.mjs owns it), change a committed line's commission, or release a payout without a second finance actor;
+ *   approve a business for the first time before partners.requireVerified passes, or pay out while partners.payoutHold applies (DEC-17, DEC-18).
  * Dependencies: catalogue.mjs, commission.mjs, payments.mjs, lifecycle.mjs. Consumers: store.mjs, app.mjs.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -13,7 +14,7 @@ const holdDuration = 10 * 60 * 1000
 const cartKey = rows => createHash('sha256').update(JSON.stringify(rows.map(row => [row.id, row.quantity, row.price]))).digest('hex')
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
-export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment }) {
+export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment, partners }) {
   // Fee for units of a committed line, at the rate fixed when the cart was reserved (DEC-5).
   const lineFee = (line, quantity) => feeFor(line.price, quantity, commission.rateOf('product_line', line.id))
   const pay = (order, to, options) => payments.transition('product_order', order.id, to, options)
@@ -85,6 +86,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     if (action === 'review_seller') {
       if (!has(actor, 'operator', city)) fail(403, 'City operations access required.')
       if (review.state !== 'submitted' || !['approved', 'declined'].includes(fields.decision)) fail(409, 'Invalid seller review decision.')
+      // DEC-17: the first approval that makes the business visible waits for partner verification.
+      if (fields.decision === 'approved' && !get('SELECT approved FROM organization WHERE id=?', org).approved) partners.requireVerified(org)
       run('UPDATE seller_review SET state=? WHERE city_id=? AND org_id=?', fields.decision, city, org)
       if (fields.decision === 'approved') run('UPDATE organization SET approved=1 WHERE id=?', org)
       event(actor, city, null, 'seller_' + fields.decision, org)
@@ -298,6 +301,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     } else if (action === 'approve_settlement') {
       if (payout?.state !== 'proposed') fail(409, 'No payout is awaiting approval.')
       if (payout.maker === actor) fail(403, 'A different finance actor must approve this payout.')
+      const hold = partners.payoutHold(order.org_id)
+      if (hold) fail(409, hold)
       if (get("SELECT 1 FROM product_case WHERE order_id=? AND state='open'", order.id)) fail(409, 'Resolve open support cases before approving payout.')
       post(order, 'payout', 'seller_payable', 'simulated_clearing', payout.amount)
       run("UPDATE product_payout SET state='submitted',checker=?,provider_ref=? WHERE order_id=?", actor, 'demo-' + randomUUID(), order.id)

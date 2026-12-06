@@ -4,11 +4,14 @@
  * Purpose: Open SQLite with WAL and foreign keys, run 001–006, then the migrate.mjs ledger and backfills in one transaction, own the legacy sale workflow, and hand shared helpers (get/all/run/transaction/has/fail/now) to modules.
  * Must never: change PRAGMA user_version from 1 (DEC-4), or let a module write tables it does not own.
  * Also: catalogue search (DEC-13) and the cross-distributor offer list for a listing page.
+ * Also: where partner documents are stored (next to the database file, DEC-17).
  * Dependencies: migrate.mjs and all domain modules. Consumers: app.mjs, tests.
  */
 import { DatabaseSync } from 'node:sqlite'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { createProductPilot } from './product-pilot.mjs'
 import { createServicePilot } from './service-pilot.mjs'
 import { createRollout } from './rollout.mjs'
@@ -22,6 +25,7 @@ import { createSuppliers } from './suppliers.mjs'
 import { createSettings } from './settings.mjs'
 import { createFulfilment } from './fulfilment.mjs'
 import { createAvailability } from './availability.mjs'
+import { createPartners } from './partners.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
@@ -42,7 +46,8 @@ const fail = (status, message) => { throw new DomainError(status, message) }
 export const searchTerms = query => String(query ?? '').toLocaleLowerCase('en-IN').split(/\s+/)
   .filter(Boolean).slice(0, 6).map(term => term.slice(0, 40))
 
-export function createStore(path, sessionKey, now = Date.now, minPasswordLength = 6) {
+// Partner documents live next to the database (DEC-17); an in-memory database gets a private temporary folder.
+export function createStore(path, sessionKey, now = Date.now, minPasswordLength = 6, documentDir = undefined) {
   const hash = value => createHmac('sha256', sessionKey).update(value).digest('hex')
   const db = new DatabaseSync(path)
   const { get, all, run } = {
@@ -114,6 +119,8 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
   const payments = createPayments({ get, all, run, fail, now })
   const fulfilment = createFulfilment({ get, all, run, fail, now, has })
   const availability = createAvailability({ get, all, run, fail, now })
+  const partners = createPartners({ get, all, run, transaction, fail, now,
+    documentDir: documentDir ?? (path === ':memory:' ? mkdtempSync(join(tmpdir(), 'getitall-documents-')) : join(dirname(path), 'documents')) })
   transaction(() => {
     applyMigrations({ db, get, all, run }, now)
     catalogue.backfill()
@@ -190,7 +197,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
   const dashboard = createDashboards({ get, all, rollout, fail })
-  const service = createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, availability, fulfilment })
+  const service = createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, availability, fulfilment, partners })
   const suppliers = createSuppliers({ get, all, run, transaction, fail, now, catalogue })
   const settings = createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment })
   return {
@@ -198,9 +205,10 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     rollout,
     accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength,adminEligible:actor => dashboard.choices(actor).includes('admin') }),
     dashboard,
-    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment }),
+    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment, partners }),
     service,
     fulfilment,
+    partners,
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     organizations: () => all('SELECT id,name FROM organization ORDER BY name'),
     cities: () => all('SELECT * FROM city ORDER BY id'),
@@ -392,6 +400,8 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
           post(id, 'refund', 'commission', 'sandbox_clearing', fee, 2)
         }
         if (action === 'payout') {
+          const hold = partners.payoutHold(sale.org_id)
+          if (hold) fail(409, hold)
           post(id, 'payout', 'partner_payable', 'sandbox_clearing', amount - fee)
           run('INSERT INTO sandbox_report(sale_id,provider_ref,amount) VALUES (?,?,?)', id, 'sim-' + id, amount - fee)
         }

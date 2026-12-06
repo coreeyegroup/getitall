@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createApp } from './app.mjs'
 import { createStore } from './store.mjs'
+import { verifyPartner } from './partner-support.test.mjs'
 
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'getitall-marketplace-'))
@@ -40,6 +41,7 @@ async function fixture(t) {
       body: fields ? JSON.stringify(fields) : undefined,
     })
     client.page = path => fetch(base + path, { headers: { cookie }, redirect: 'manual' })
+    client.upload = form => fetch(base + '/api/v1/partner-document', { method: 'POST', headers: { cookie, 'x-csrf-token': csrf }, body: form })
     return client
   }
   return { login, api: path => fetch(base + '/api/v1' + path), page: path => fetch(base + path) }
@@ -159,6 +161,9 @@ test('platform settings: only admins change them; roles open draft reviews; ever
   assert.equal(review.state, 'draft')
   await result(product(owner, 'list_product', { city: 'bengaluru', org: 'kaveri', name: 'Rice', note: 'Sona masoori 5 kg', price: '45000', units: '4' }), 403)
   await result(product(owner, 'apply_seller', { city: 'bengaluru', org: 'kaveri', note: 'Synthetic profile' }))
+  // From 0.12.0 the first approval waits for a verified business (DEC-17).
+  await result(product(operator, 'review_seller', { city: 'bengaluru', org: 'kaveri', decision: 'approved' }), 409)
+  await verifyPartner(owner, operator, 'kaveri')
   await result(product(operator, 'review_seller', { city: 'bengaluru', org: 'kaveri', decision: 'approved' }))
   await result(product(owner, 'list_product', { city: 'bengaluru', org: 'kaveri', name: 'Rice', note: 'Sona masoori 5 kg', price: '45000', units: '4' }))
 
@@ -192,6 +197,7 @@ test('platform settings: only admins change them; roles open draft reviews; ever
   await result(command('/service-action', pro, 'apply_provider', { city: 'bengaluru', org: 'swift', note: 'Synthetic profile' }))
   let swift = (await result(admin('/settings'))).organisations.find(item => item.id === 'swift')
   assert.equal(swift.approved, 0)
+  await verifyPartner(pro, operator, 'swift', 'BBBPS5678D')
   await result(command('/service-action', operator, 'review_provider', { city: 'bengaluru', org: 'swift', provider: 'swift-pro', decision: 'approved' }))
   swift = (await result(admin('/settings'))).organisations.find(item => item.id === 'swift')
   assert.equal(swift.approved, 1)

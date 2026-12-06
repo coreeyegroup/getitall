@@ -16,6 +16,8 @@ import { servicePages } from './service-pages.mjs'
 import { dashboardPages, dashboardTitles } from './dashboard-pages.mjs'
 import { commissionPages } from './commission-pages.mjs'
 import { settingsPages } from './settings-pages.mjs'
+import { partnerPages } from './partner-pages.mjs'
+import { MAX_DOCUMENT_BYTES } from './partners.mjs'
 import { createAccountControl } from './account-control.mjs'
 import { createAccessGateway } from './access-gateway.mjs'
 
@@ -109,6 +111,7 @@ const serviceView = servicePages({ escape, form, money, date })
 const dashboardView = dashboardPages({ escape, form, money, date })
 const commissionView = commissionPages({ escape, form, date })
 const settingsView = settingsPages({ escape, form, money, date })
+const partnerView = partnerPages({ escape, form, date })
 const words = key => String(key ?? '').replaceAll('_', ' ')
 // Order or booking, fulfilment or visit, and payment are separate answers (DEC-6).
 function statusPanel(status, payments, currency) {
@@ -151,7 +154,8 @@ export function createApp(revision = 'development', options = {}) {
   }
   const demo = typeof options.accessCode === 'string' && options.accessCode.length >= 24
   const accessEnabled = named || demo
-  const store = createStore(options.dbPath ?? ':memory:', named ? options.sessionKey : demo ? options.accessCode : randomUUID(), options.now, minPasswordLength)
+  const store = createStore(options.dbPath ?? ':memory:', named ? options.sessionKey : demo ? options.accessCode : randomUUID(), options.now, minPasswordLength,
+    options.documentDir)
   store.accounts.setMode(mode)
   const authentication = named ? store.accounts : store
   const signInAttempts = new Map()
@@ -165,7 +169,8 @@ export function createApp(revision = 'development', options = {}) {
       ...(store.suppliers.organisations(actor).length ? [['/supplier', 'Supplier workspace']] : []),
       ...(store.settings.isAdmin(actor) ? [['/settings', 'Platform settings']] : []),
       ...(store.roles(actor).includes('finance') ? [['/commission', 'Commission rules']] : []),
-      ...(store.roles(actor).includes('operator') ? [['/operations', 'Control tower']] : []),
+      ...(store.roles(actor).includes('operator') ? [['/operations', 'Control tower'], ['/partner-review', 'Partner verification']] : []),
+      ...(store.partners.memberOrgs(actor).length ? [['/partner', 'Business verification']] : []),
     ]
     return links.length ? `<div class="links">${links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</div>` : ''
   }
@@ -240,6 +245,7 @@ export function createApp(revision = 'development', options = {}) {
       const dashboard = route.match(/^\/dashboard\/(admin|distributor|provider|customer)$/)?.[1]
       const offerId = route.match(/^\/listing\/([a-z0-9-]{1,50})$/)?.[1]
       const packageId = route.match(/^\/service-package\/([a-z0-9-]{1,50})$/)?.[1]
+      const documentId = route.match(/^\/partner-document\/([a-f0-9-]{36})$/)?.[1]
       if (mobile) {
         if (request.method === 'POST' && !mobileWrites.has(route) ||
             ['GET','HEAD'].includes(request.method) && !(mobileReads.has(route) || details || productId || serviceId || offerId)) {
@@ -259,10 +265,37 @@ export function createApp(revision = 'development', options = {}) {
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
         const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action', '/commission-action',
-          '/settings-action', '/supplier-action'].includes(route)
+          '/settings-action', '/supplier-action', '/partner-action', '/partner-document'].includes(route)
         if (!allowed) {
           response.setHeader('Allow', 'GET, HEAD')
           throw new DomainError(405, 'Method not allowed.')
+        }
+        // Partner documents arrive as multipart/form-data (the only route that takes files), up to 3 MB.
+        if (route === '/partner-document') {
+          session = readSession()
+          if (!session) throw new DomainError(401, 'Sign in to continue.')
+          const type = request.headers['content-type'] ?? ''
+          if (!/^multipart\/form-data;\s*boundary=/i.test(type)) throw new DomainError(415, 'Unsupported request format.')
+          const chunks = []
+          let size = 0
+          for await (const chunk of request) {
+            size += chunk.length
+            if (size > MAX_DOCUMENT_BYTES + 65536) throw new DomainError(413, 'Files can be up to 3 MB.')
+            chunks.push(chunk)
+          }
+          let data
+          try {
+            data = await new Response(Buffer.concat(chunks), { headers: { 'content-type': type } }).formData()
+          } catch {
+            throw new DomainError(400, 'The upload could not be read.')
+          }
+          const value = name => typeof data.get(name) === 'string' ? data.get(name) : undefined
+          if (session.csrf !== (api ? request.headers['x-csrf-token'] : value('csrf'))) throw new DomainError(403, 'Refresh the page and retry the action.')
+          const file = data.get('file')
+          if (!(file instanceof Blob) || !file.size) throw new DomainError(400, 'Choose a file to upload.')
+          const location = store.partners.addDocument(session.actor_id, { commandId: value('commandId'), org: value('org'), kind: value('kind') },
+            { name: file.name, bytes: Buffer.from(await file.arrayBuffer()) })
+          return api ? json(200, { location }) : redirect(location)
         }
         const fields = await readBody(request, api)
         if (signIn) {
@@ -322,6 +355,10 @@ export function createApp(revision = 'development', options = {}) {
         }
         if (route === '/commission-action') {
           const location = store.commission.command(actor, fields)
+          return api ? json(200, { location }) : redirect(location)
+        }
+        if (route === '/partner-action') {
+          const location = store.partners.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
         }
         if (route === '/settings-action' || route === '/supplier-action') {
@@ -403,6 +440,24 @@ export function createApp(revision = 'development', options = {}) {
         store.service.expire()
         const cities = store.fulfilment.atRisk(actor)
         return api ? json(200, { cities }) : render(200, 'Control tower', controlTower(cities))
+      }
+      if (route === '/partner' || route === '/partner-review') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        if (route === '/partner') {
+          const record = store.partners.workspace(actor)
+          return api ? json(200, record) : render(200, 'Business verification', partnerView.workspace(session, record))
+        }
+        if (!store.roles(actor).includes('operator')) throw new DomainError(403, 'City operations access required.')
+        const record = store.partners.reviewQueue(actor)
+        return api ? json(200, record) : render(200, 'Partner verification', partnerView.review(session, record))
+      }
+      if (documentId) {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        const found = store.partners.document(actor, documentId)
+        const extension = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg' }[found.media_type]
+        response.writeHead(200, { 'Content-Type': found.media_type, 'Content-Length': found.content.length,
+          'Content-Disposition': `attachment; filename="${found.kind}-${found.id.slice(0, 8)}.${extension}"` })
+        return response.end(request.method === 'HEAD' ? undefined : found.content)
       }
       if (route === '/supplier') {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
@@ -624,7 +679,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const runtime = process.env.RUNTIME_DIRECTORY || directory
   const app = createApp(revision, {
-    dbPath:join(directory,'sandbox.sqlite'), accessCode:process.env.GETITALL_ACCESS_CODE,
+    dbPath:join(directory,'sandbox.sqlite'), documentDir:join(directory,'documents'), accessCode:process.env.GETITALL_ACCESS_CODE,
     accessMode:process.env.GETITALL_ACCESS_MODE, sessionKey:process.env.GETITALL_SESSION_KEY,
     minPasswordLength:process.env.GETITALL_PASSWORD_MIN_LENGTH,
     controlSocket:join(runtime,'identity.sock'),

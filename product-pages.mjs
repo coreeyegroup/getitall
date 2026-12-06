@@ -40,7 +40,8 @@ export function productPages({ escape, form, money, date }) {
     const reviews = record.reviews.map(review => {
       const fields = { city: review.city_id, org: review.org_id }
       const apply = review.can_sell && ['draft','declined'].includes(review.state)
-        ? command(session, 'apply_seller', 'Submit seller application', text('Synthetic seller profile', 'note'), fields) : ''
+        ? '<p>Before approval, complete <a href="/partner">business verification</a> (PAN, GST, bank account, documents).</p>' +
+          command(session, 'apply_seller', 'Submit seller application', text('Synthetic seller profile', 'note'), fields) : ''
       const approve = review.can_review && review.state === 'submitted'
         ? command(session, 'review_seller', 'Review application',
           select('Decision', 'decision', [['approved','Approve seller'], ['declined','Decline seller']]), fields) : ''

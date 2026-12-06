@@ -12,7 +12,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | G-03 | Order, payment and booking state mixed in one column. | **partly closed** (0.11.0) | 0.9.0 separated payments. 0.11.0 adds fulfilment records (acceptance, packing, promise times, events) and visit records (per visit provider, times, outcome, lateness) that answer the fulfilment and visit questions (DEC-14, DEC-16). The legacy `state` still drives the workflow for rollback compatibility; retire it as writer when 0.10 rollback is no longer needed. `fulfilment.test.mjs`. |
 | G-04 | Each service time slot is stored as a listing row. | **closed for customers** (0.11.0) | Providers publish windows; customers browse packages and pick a time; the appointment row is created at booking (DEC-15). The listing row behind an appointment remains internally for bookings and rollback. `fulfilment.test.mjs` › availability. |
 | G-05 | No tax (GST), invoices or credit notes. | open | Stage 3. Needs owner decision O-3 (invoicing entity) and tax advice; model tax lines per order line with HSN/SAC codes. |
-| G-06 | No seller or professional self-onboarding (KYC, bank details, documents). | open | Stage 3. Reuse review states; store documents outside the database. |
+| G-06 | No seller or professional self-onboarding (KYC, bank details, documents). | **partly closed** (0.12.0) | Partner staff enter business details, PAN, GST, bank account and documents at `/partner`; city operators verify each part against an accepted document at `/partner-review`; first approval waits for verification (DEC-17); payouts hold after a bank change (DEC-18). `partners.test.mjs`. Next: account creation still by a platform admin (invite-only pilot); automated PAN/GSTIN/bank checks; per-person background checks for professionals (after O-4); document retention rules (DPDP); back up `documents/` with the database. |
 | G-07 | No real payments or split settlement. | open | Stage 4, after O-2. Provider adapter behind payments.mjs; webhooks idempotent by provider event ID. |
 | G-08 | Mixed product + service cart, multi-seller cart. | open | After O-1. Payment model already supports several charges. |
 | G-09 | Schema applied by table-existence checks; no record of which file ran. | **closed** (0.9.0) | `migrate.mjs` ledger with SHA-256. `commerce.test.mjs` › migration ledger. |
@@ -28,7 +28,8 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | 1 · Commerce foundation (0.9.0) | Migration ledger; catalogue (categories, products, SKUs, offers); configurable commission; payment aggregate and separated statuses; COREI-style governance and release check. | **delivered** |
 | 2a · Suppliers, search, settings (0.10.0) | Supplier role and authorised multi-distributor offers (DEC-10, DEC-11); search (G-12 partly); admin settings screen (DEC-12). | **delivered** |
 | 2b · Fulfilment and availability (0.11.0) | Fulfilment and visit records, availability windows, service levels, control tower (G-03 partly, G-04; DEC-14–16). | **delivered** |
-| 3 · Partners, tax and invoices | Seller and professional onboarding (G-06); GST, invoices and credit notes (G-05); inventory locations (G-13). | planned |
+| 3a · Partner onboarding (0.12.0) | Business profile, PAN/GSTIN, bank account, documents, verification, payout hold (G-06 partly; DEC-17, DEC-18). | **delivered** |
+| 3b · Tax and invoices | GST lines, invoices, credit notes, payout statements (G-05, needs O-3); inventory locations (G-13). | planned |
 | 4 · Real money | Payment provider adapter and split settlement (G-07); payout files; reconciliation against provider reports. | planned, needs O-2 |
 
 ## Owner decisions still open
@@ -50,4 +51,5 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 |---|---|---|
 | MW-1 | 0.9.0 | Stage 1 commerce foundation and COREI-style governance (G-01, G-02, G-03 partly, G-09, G-10, G-11). |
 | MW-3 | 0.11.0 | Stage 2b: fulfilment records, visit records, availability windows, service levels, control tower. |
+| MW-4 | 0.12.0 | Stage 3a: partner onboarding and verification, payout hold after a bank change. |
 | MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |
