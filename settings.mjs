@@ -5,7 +5,8 @@
  *   service provider or customer for the pilot city needed a developer and a database edit (blueprint, DEC-12).
  * Purpose: let a platform administrator make these changes from a screen, with every change idempotent and audited.
  * Responsibilities: platform_admin checks; commands add_category, set_category, create_org, set_capability,
- *   create_person, grant_role, revoke_role, set_service_level (city promise times, DEC-14); the settings read model. Granting distributor or provider creates the
+ *   create_person, grant_role, revoke_role, set_service_level (city promise times, DEC-14);
+ *   set_tax_rule, set_city_tax_state, set_tax_profile (GST settings, DEC-19); the settings read model. Granting distributor or provider creates the
  *   draft review the city operator must still approve, so settings never bypasses onboarding review.
  * Must never: approve a seller or provider review (city operators do); delete a category or organisation (deactivate
  *   instead); let anyone who is not a platform admin change settings; remove the last platform admin; rewrite or delete
@@ -29,7 +30,7 @@ export const SETTINGS_ROLES = {
   platform_admin: { city: false, org: null },
 }
 
-export function createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment }) {
+export function createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment, taxes }) {
   const isAdmin = actor => Boolean(actor && get('SELECT 1 FROM platform_admin WHERE actor_id=?', actor))
   const audit = (actor, action, subject, detail) =>
     run('INSERT INTO settings_event(actor_id,action,subject,detail,created_ms) VALUES (?,?,?,?,?)',
@@ -73,6 +74,10 @@ export function createSettings({ get, all, run, transaction, fail, now, catalogu
   }
 
   const actions = {
+    // GST settings (DEC-19): versioned in taxes.mjs; issued documents keep the values they were issued with.
+    ...Object.fromEntries(['set_tax_rule', 'set_city_tax_state', 'set_tax_profile'].map(name => [name, (actor, fields) => {
+      audit(actor, name, fields.category ?? fields.city ?? 'platform', taxes.actions[name](actor, fields))
+    }])),
     // Promise times per city (DEC-14). Apply to orders paid and visits checked after the change.
     set_service_level(actor, fields) {
       const values = fulfilment.setServiceLevel(actor, fields.city, fields)
@@ -186,6 +191,7 @@ export function createSettings({ get, all, run, transaction, fail, now, catalogu
         (SELECT capability FROM organization_capability c WHERE c.org_id=o.id ORDER BY capability)), '') AS capabilities
         FROM organization o ORDER BY o.name`).map(row => ({ ...row, capabilities: row.capabilities ? row.capabilities.split(',') : [] })),
       people: all('SELECT id, name FROM actor ORDER BY id').map(row => ({ ...row, roles: byActor.get(row.id) ?? [] })),
+      tax: taxes.settingsView(),
       history: all('SELECT actor_id, action, subject, detail, created_ms FROM settings_event ORDER BY id DESC LIMIT 30'),
     }
   }

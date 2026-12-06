@@ -14,7 +14,7 @@ const holdDuration = 10 * 60 * 1000
 const cartKey = rows => createHash('sha256').update(JSON.stringify(rows.map(row => [row.id, row.quantity, row.price]))).digest('hex')
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
-export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment, partners }) {
+export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment, partners, taxes }) {
   // Fee for units of a committed line, at the rate fixed when the cart was reserved (DEC-5).
   const lineFee = (line, quantity) => feeFor(line.price, quantity, commission.rateOf('product_line', line.id))
   const pay = (order, to, options) => payments.transition('product_order', order.id, to, options)
@@ -400,6 +400,9 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
           return previous.location
         }
         const location = perform(actor, fields)
+        // Tax documents follow the facts this command recorded (shipment, refund, payout), in the same transaction.
+        const order = location.match(/^\/product-orders\/(.+)$/)?.[1]
+        if (order) taxes.sync('product_order', order)
         run('INSERT INTO product_command VALUES (?,?,?,?)', actor, commandId, hash, location)
         return location
       })

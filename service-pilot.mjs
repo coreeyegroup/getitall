@@ -13,7 +13,7 @@ import { serviceBookingStatus } from './lifecycle.mjs'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const moving = ['pending_assignment', 'assigned', 'accepted']
 
-export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, availability, fulfilment, partners }) {
+export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, availability, fulfilment, partners, taxes }) {
   const pay = (b, to, options) => payments.transition('service_booking', b.id, to, options)
   const text = (value, max = 240) => {
     const result = value?.trim()
@@ -413,7 +413,10 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
         }
         const location = perform(actor, fields)
         const booking = location.match(/^\/service-bookings\/(.+)$/)?.[1]
-        if (booking) fulfilment.syncVisit(booking)
+        if (booking) {
+          fulfilment.syncVisit(booking)
+          taxes.sync('service_booking', booking)
+        }
         run('INSERT INTO service_command VALUES (?,?,?,?)', actor, commandId, hash, location)
         return location
       })

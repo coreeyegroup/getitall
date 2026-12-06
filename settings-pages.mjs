@@ -11,7 +11,10 @@ import { randomUUID } from 'node:crypto'
 
 const words = key => String(key ?? '').replaceAll('_', ' ')
 
+import { taxPages } from './tax-pages.mjs'
+
 export function settingsPages({ escape, form, money, date }) {
+  const taxView = taxPages({ escape, form, money, date })
   const select = (label, name, choices, required = true) => `<label>${label}<select name="${name}"${required ? ' required' : ''}>${choices.map(([value, caption]) =>
     `<option value="${escape(value)}">${escape(caption)}</option>`).join('')}</select></label>`
   const input = (label, name, attributes = '') => `<label>${label}<input name="${name}" required ${attributes}></label>`
@@ -66,6 +69,7 @@ export function settingsPages({ escape, form, money, date }) {
         select('Parent (same kind)', 'parent', [['', 'Top level'], ...record.categories.map(item => [item.id, `${item.kind} · ${item.name}`])], false) +
         '<label>Position (0–999, lower shows first)<input name="position" type="number" min="0" max="999" value="50"></label>')}</section>
       <section><h2>Categories</h2><ul>${categoryRows}</ul></section>
+      ${taxView.settingsSection(session, record.tax)}
       ${history ? '<section><h2>Settings history</h2><ol>' + history + '</ol></section>' : ''}`
   }
 

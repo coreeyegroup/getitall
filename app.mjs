@@ -17,6 +17,7 @@ import { dashboardPages, dashboardTitles } from './dashboard-pages.mjs'
 import { commissionPages } from './commission-pages.mjs'
 import { settingsPages } from './settings-pages.mjs'
 import { partnerPages } from './partner-pages.mjs'
+import { taxPages, DOCUMENT_TITLES } from './tax-pages.mjs'
 import { MAX_DOCUMENT_BYTES } from './partners.mjs'
 import { createAccountControl } from './account-control.mjs'
 import { createAccessGateway } from './access-gateway.mjs'
@@ -112,6 +113,7 @@ const dashboardView = dashboardPages({ escape, form, money, date })
 const commissionView = commissionPages({ escape, form, date })
 const settingsView = settingsPages({ escape, form, money, date })
 const partnerView = partnerPages({ escape, form, date })
+const taxView = taxPages({ escape, form, money, date })
 const words = key => String(key ?? '').replaceAll('_', ' ')
 // Order or booking, fulfilment or visit, and payment are separate answers (DEC-6).
 function statusPanel(status, payments, currency) {
@@ -171,6 +173,7 @@ export function createApp(revision = 'development', options = {}) {
       ...(store.roles(actor).includes('finance') ? [['/commission', 'Commission rules']] : []),
       ...(store.roles(actor).includes('operator') ? [['/operations', 'Control tower'], ['/partner-review', 'Partner verification']] : []),
       ...(store.partners.memberOrgs(actor).length ? [['/partner', 'Business verification']] : []),
+      ['/tax', 'Invoices and statements'],
     ]
     return links.length ? `<div class="links">${links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</div>` : ''
   }
@@ -246,6 +249,8 @@ export function createApp(revision = 'development', options = {}) {
       const offerId = route.match(/^\/listing\/([a-z0-9-]{1,50})$/)?.[1]
       const packageId = route.match(/^\/service-package\/([a-z0-9-]{1,50})$/)?.[1]
       const documentId = route.match(/^\/partner-document\/([a-f0-9-]{36})$/)?.[1]
+      const taxDocumentId = route.match(/^\/tax-document\/([a-f0-9-]{36})$/)?.[1]
+      const statementId = route.match(/^\/payout-statement\/([a-f0-9-]{36})$/)?.[1]
       if (mobile) {
         if (request.method === 'POST' && !mobileWrites.has(route) ||
             ['GET','HEAD'].includes(request.method) && !(mobileReads.has(route) || details || productId || serviceId || offerId)) {
@@ -441,6 +446,19 @@ export function createApp(revision = 'development', options = {}) {
         const cities = store.fulfilment.atRisk(actor)
         return api ? json(200, { cities }) : render(200, 'Control tower', controlTower(cities))
       }
+      if (route === '/tax' || taxDocumentId || statementId) {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        if (taxDocumentId) {
+          const doc = store.taxes.document(actor, taxDocumentId)
+          return api ? json(200, doc) : render(200, DOCUMENT_TITLES[doc.kind] + ' ' + doc.number, taxView.document(doc))
+        }
+        if (statementId) {
+          const row = store.taxes.statement(actor, statementId)
+          return api ? json(200, row) : render(200, 'Payout statement ' + row.number, taxView.statement(row))
+        }
+        const record = store.taxes.overview(actor)
+        return api ? json(200, record) : render(200, 'Invoices and statements', taxView.overview(record))
+      }
       if (route === '/partner' || route === '/partner-review') {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
         if (route === '/partner') {
@@ -471,11 +489,11 @@ export function createApp(revision = 'development', options = {}) {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
         store.service.expire()
         if (serviceId) {
-          const record = store.service.details(actor, serviceId)
+          const record = { ...store.service.details(actor, serviceId), documents: store.taxes.forSubject(actor, 'service_booking', serviceId) }
           const link = record.booking.customer_id === actor
             ? `<p><a href="getitall-sandbox://return?kind=service&amp;id=${serviceId}">Open in sandbox app</a></p>` : ''
           return api ? json(200, record) : render(200, record.current.name, link + statusPanel(record.status, record.payments, record.booking.currency) +
-            serviceView.bookingPage(session, record))
+            serviceView.bookingPage(session, record) + taxView.subjectLinks(record.documents))
         }
         const record = store.service.desk(actor)
         return api ? json(200, record) : render(200, 'Service workspace', serviceView.desk(session, record))
@@ -484,11 +502,11 @@ export function createApp(revision = 'development', options = {}) {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
         store.product.expire()
         if (productId) {
-          const record = store.product.details(actor, productId)
+          const record = { ...store.product.details(actor, productId), documents: store.taxes.forSubject(actor, 'product_order', productId) }
           const link = record.order.customer_id === actor
             ? `<p><a href="getitall-sandbox://return?kind=product&amp;id=${productId}">Open in sandbox app</a></p>` : ''
           return api ? json(200, record) : render(200, 'Product order', link + statusPanel(record.status, record.payments, record.order.currency) +
-            productView.orderPage(session, record))
+            productView.orderPage(session, record) + taxView.subjectLinks(record.documents))
         }
         if (route === '/cart') {
           const record = store.product.cart(actor)

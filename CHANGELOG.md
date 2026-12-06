@@ -4,6 +4,31 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.13.0] · 2026-12-06 · Agent: Claude
+- Stage 3b · GST, invoices and statements (MW-5). Gap G-05 partly closed. Owner decision O-3 (who issues invoices) is
+  still open; this release uses the recommended answer, "follow GST law per line", as a reversible default (DEC-19).
+  - **Tax rules (DEC-19).** Per category: HSN/SAC, GST rate and who pays (the supplier, or the platform under s.9(5)
+    for notified home services). Versioned; the deepest category wins. Platform settings › GST and invoicing also
+    holds the platform tax profile (GSTIN, commission SAC and GST, TCS and TDS rates) and each city's GST state.
+  - **Invoices (DEC-19, DEC-20).** Goods: the distributor's tax invoice (or bill of supply if not registered) at first
+    shipment. Services: when done, by the provider, or by the platform for s.9(5) categories unless the provider is
+    GST-registered. CGST + SGST within a state, IGST across states. Numbers `INV/2627/000001` and so on, consecutive per
+    issuer and financial year. Documents are immutable.
+  - **Credit notes.** Refunds after invoicing: returns credited by line, other refunds pro rata, never more than refunded.
+  - **Payout statements and commission invoices (DEC-21).** Each approved payout: sales, refunds, commission (with the
+    platform's invoice to the partner), payout, and TCS, TDS and s.9(5) GST computed but not yet withheld.
+  - **Screens.** `/tax` (link "Invoices and statements") lists documents and statements by role, with a "Needs
+    attention" list for staff (missing GSTIN, HSN, profile, city state). Order and booking pages link their
+    documents. Documents print from the browser.
+- Migration 013 (additive). Startup issues any missing documents, so orders an older release ships after a rollback
+  are invoiced at the next start.
+- Tests: 53 (50 existing pass; ledger and backup expect 13 migrations; 3 new in `taxes.test.mjs`).
+- Verified: full suite; browser smoke (customer opens the invoice from the order page; admin changes a tax rule); one
+  database 0.13.0 → 0.12.0 (order shipped there) → 0.13.0 issues the invoice once, and not again on the next start.
+- Not verified: Ubuntu install; phone layout and printing; codes, rates and layouts by a chartered accountant.
+- Next: O-3 answer; stage 3c inventory locations (G-13); stage 4 real payments, which must withhold TCS, TDS and
+  s.9(5) GST from payouts.
+
 ## [0.12.0] · 2026-12-06 · Agent: Claude
 - Stage 3a · Partner onboarding (MW-4). Gap G-06 partly closed. Stage 3 was split: tax and invoices (G-05) follow
   as 3b once the owner answers O-3 (who issues invoices).

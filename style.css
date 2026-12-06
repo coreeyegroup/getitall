@@ -50,3 +50,7 @@ li{overflow-wrap:anywhere}
 .dash-links a{min-height:44px}
 .status-panel{text-transform:capitalize;font-size:.92rem}
 .cards li li{border:0;padding:0;background:none}
+.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%;background:#fff;font-size:.92rem}
+th,td{border:1px solid #d6e2da;padding:.4rem .55rem;text-align:left;vertical-align:top}
+@media print{header,footer,.status:first-child,.skip{display:none}main{padding:0}h1{font-size:1.6rem}}
