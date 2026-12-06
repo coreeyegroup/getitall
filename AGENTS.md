@@ -1,44 +1,93 @@
-# Working on Get It All — rules for every agent and person
+# Working on GETITALL — rules for every AI agent and person
 
-Several AI agents (Claude, ChatGPT/Codex and others) and people change this repository. These rules keep releases
-from colliding and keep every change on record. CI enforces the rules marked **(checked)** with
-`node ops/release-check.mjs`; a pull request that breaks them cannot merge. The approach mirrors COREI-OS-MINI.
+Several AI agents (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor and others) and people change this repository,
+often on the same day. These rules keep their work from colliding and keep every change on record. CI enforces the
+rules marked **(checked)**; a pull request that breaks them cannot merge. The process mirrors COREI-OS-MINI.
+
+> **Transition (from 0.17.0 until the new application replaces the 0.16 build).** The rebuild is planned in
+> `docs/rebuild/`. Until Build Phase 0 lands the new application, the 0.16 code keeps running on the server and keeps
+> its own checks: CI runs `node ops/release-check.mjs`, migrations stay `db/NNN-words.sql`, and the server updates with
+> `bash ./getitall update` (section 5). The new checks, CI and deploy scripts wait in `docs/rebuild/templates/` and are
+> moved into place by the Phase 0 pull request, which also updates this file. Rules below marked *(new app)* apply
+> from then on.
 
 ## 1. What the project is
 
-Get It All is a Core Eye Group marketplace for physical products and local services (India first, INR, city by city).
-It is one modular application: Node.js 24 (`node:http`, `node:sqlite`), server-rendered HTML, a JSON API and an Expo
-mobile pilot, running under systemd on Ubuntu. Start with `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` and
-`docs/GAP_REGISTER.md`. Keep every option open: never narrow a market, city, payment provider, category or setting
-without the owner's explicit approval. Record a reversible default as a decision instead.
+GETITALL is Core Eye Group's institutional commerce platform: product shopping (like Amazon and Flipkart) and
+home and centre services (like Urban Company), across many states, cities, areas and centres. It is one modular
+application (API plus background worker), a customer website and app, a partner workspace, a field app and the
+Core Eye console, on Ubuntu Server LTS.
+
+Read before you change anything:
+
+| Document | What it gives you |
+|---|---|
+| `docs/rebuild/REQUIREMENTS.md` | Everything the platform must do, roles, departments, access matrix, data map |
+| `docs/rebuild/BLUEPRINT.md` | Architecture, code structure, sitemap, settings centre, dashboards, build phases |
+| `docs/rebuild/BUILD_PROCESS.md` | This process explained step by step, and the transition from the 0.16 build |
+| `docs/DECISIONS.md` | Decisions (`DEC-n`) and why |
+| `docs/GAP_REGISTER.md` | Open gaps and work items (`MW-n`) |
+
+**Keep every option open.** Never remove or narrow a market, city, area, category, provider, feature, setting or
+role without the owner's explicit approval. If you need a default, add a setting with that default and record it
+as a decision. Admins must be able to change business rules from the console; code enforces them.
 
 ## 2. Sources of truth
 
 | What | Where | Rule |
 |---|---|---|
-| Release version | `VERSION` (the mobile app keeps its own version in `mobile/package.json`) | Semantic version, raised by every release **(checked)** |
-| What each release did and who built it | `CHANGELOG.md` | One entry per release: `## [x.y.z] · YYYY-MM-DD · Agent: <name>`, newest first, matching `VERSION` **(checked)** |
+| Release version | `VERSION`; *(new app)* also the `version` field of every `package.json` | Semantic version, raised by every release **(checked)** |
+| What each release did and who built it | `CHANGELOG.md` | One entry per release, newest first: `## [x.y.z] · YYYY-MM-DD · Agent: <name>` **(checked)** |
 | Decisions | `docs/DECISIONS.md` (`DEC-n`) | Each ID defined once **(checked)** |
-| Gaps and work items | `docs/GAP_REGISTER.md` (gap IDs `G-nn`, work items `MW-n`) | Each ID defined once **(checked)**; update the status of every gap you close |
-| Database changes | `db/NNN-words.sql`, applied in order by `migrate.mjs`, never edited after merge | Contiguous numbers; files on main never change **(checked)** |
-| Source headers | every runtime `.mjs` | Starts with a `/** … */` header that includes **Must never** **(checked)** |
+| Gaps and work items | `docs/GAP_REGISTER.md` (`G-nn`, `MW-n`) | Each ID defined once **(checked)**; update the status of every gap you close |
+| Database changes | 0.16 build: `db/NNN-words.sql`; *(new app)* `db/migrations/NNN_words.sql` | Unique numbers in order; never edit a file that is on main **(checked)** |
+| Who is working on what | GitHub issues with label `claimed:<agent>` | Claim before you branch |
 
 ## 3. How to make a change
 
-1. **Start from the latest main.** `git fetch origin && git switch -c <agent>/<topic> origin/main`, for example
-   `claude/0.10.0-tax-invoices`. Never commit to `main` directly; never force-push it.
-2. **Build with tests.** Write the failing test first where you can. Run the whole suite: `node --test` (Node 24.22.3),
-   `node ops/rollout-load.mjs 40` and the `bash -n` checks in CI.
-3. **Take numbers last, from the latest main.** Merge `origin/main` into your branch, then take the next version
-   (MINOR for a feature, PATCH for a fix) and the next free `DEC-n`, `MW-n` and migration number.
-4. **Record the release** in the same pull request: `CHANGELOG.md` entry (what changed, gap IDs, what was not
-   verified, what is next), `DEC-n` for any decision, `MW-n` and gap statuses in `docs/GAP_REGISTER.md`.
-5. **Check:** `node ops/release-check.mjs --base origin/main` must print `OK`.
-6. **Pull request:** fill in the template (agent, version, gap IDs, evidence, guardrails, verified / not verified).
-7. **Merge only when green and current.** If main moved while CI ran, merge it again and re-run.
-8. **Commit messages** start with the version (`0.9.0: …`) and end with `Agent: <name>`.
+1. **Claim the work.** Find or open the GitHub issue for the work item. If it is labelled `claimed:<someone>`,
+   pick something else. Otherwise add `claimed:<your-agent>` and a comment with your branch name.
+2. **Start from the latest main.** `git fetch origin && git switch -c <agent>/<topic> origin/main`, for example
+   `claude/catalogue-attributes` or `codex/slot-capacity`. Never commit to `main`; never force-push it.
+3. **Build in a thin vertical slice with tests.** One slice = screen, API, data, permission, setting and tests
+   together. Write the failing test first where you can. Run the whole suite, not only your test:
+   0.16 build: `node --test && node ops/rollout-load.mjs 40`; *(new app)* `npm run lint && npm run typecheck &&
+   npm test && npm run test:e2e`.
+4. **Take numbers last, from the latest main.** Just before opening the pull request, `git fetch origin && git
+   merge origin/main`, then take the next version above main's `VERSION` (MINOR for a feature, PATCH for a fix)
+   and the next free `DEC-n`, `MW-n` and migration number. If main already holds your number, renumber yours.
+5. **Record the release in the same pull request:** `CHANGELOG.md` entry (what changed, gap IDs, what was not
+   verified, what is next); `DEC-n` for any decision; `MW-n` and gap statuses in `docs/GAP_REGISTER.md`.
+6. **Check:** `node ops/release-check.mjs --base origin/main` must print `OK` (*(new app)*: `node scripts/release-check.mjs --base origin/main`).
+7. **Open the pull request** with the template filled in (agent, version, gaps, evidence, guardrails, verified and
+   not verified). Link the issue.
+8. **Merge only when green and current.** If main moved while CI ran, merge main again, re-take numbers if needed,
+   re-run the tests and wait for CI. Changes in protected areas (see `CODEOWNERS`) need the owner's approval.
+   Use "Squash and merge". After merge, CI tags the release `v<version>`.
+9. **Commit messages** start with the version (`0.17.0: …`) and end with a trailer naming the agent:
+   `Agent: Claude` / `Agent: Codex` / `Agent: Gemini` / `Agent: <person>` (plus any co-author lines your tool adds).
 
 ## 4. Guardrails (never break these)
+
+### Guardrails for the new application
+
+- One modular application. Each module is the only writer of its own tables; others use its service or events.
+- Money is integer minor units (paise); rates are integer basis points. No floating point in prices, fees, tax,
+  refunds or payouts.
+- Every money and stock change is an append-only ledger entry, written with its audit row in the same transaction.
+- Maker-checker: money movements, payouts, write-offs above limit, partner activation and permission changes need
+  a second, different person.
+- Every screen and API checks permission by department role, geography scope and level. No bypass, no hidden admin
+  routes.
+- Geography (state, city, area, centre) and availability are data, never hard-coded.
+- Every provider (payment, SMS, maps, courier, storage, search, KYC) sits behind an adapter; no provider SDK is
+  called from business modules.
+- Migrations are additive and rollback-safe: the previous release must still run on the new schema.
+- No secrets, real customer data or real credentials in code, fixtures, logs, screenshots or docs.
+- Every source file starts with a header comment: why it exists, purpose, must never, dependencies, consumers.
+- Claims are backed by tests; say what was not verified.
+
+### Guardrails for the 0.16 build (until it is replaced)
 
 - No Kubernetes, Docker, Kafka or Redis. One modular application; SQLite until the owner decides otherwise (DEC-3).
 - Money is integer minor units (paise); rates are integer basis points. No floating point in fees, prices or refunds.
@@ -56,6 +105,10 @@ without the owner's explicit approval. Record a reversible default as a decision
 
 ## 5. Deploying (owner's Ubuntu server)
 
+Only `main` is deployed, and only after CI is green. From the repository user on the server.
+
+**Now (0.16 build and the 0.17 process release):**
+
 ```bash
 cd ~/getitall && git switch main && bash ./getitall update && cat VERSION \
   && systemctl is-active getitall.service \
@@ -65,6 +118,12 @@ cd ~/getitall && git switch main && bash ./getitall update && cat VERSION \
 `./getitall update` fast-forwards `main`, builds a release under `/opt/getitall/releases/<revision>`, switches the
 `current` link, restarts `getitall.service`, checks `/health` for the exact revision and rolls back if it fails.
 
+***(new app)* from Build Phase 0:** the same pattern with `scripts/deploy.sh` (backup, install, build, migrate,
+restart, health check of the exact version, automatic code rollback) and `scripts/rollback.sh`. First setup of a
+server for the new app: `docs/rebuild/SERVER_SETUP.md`.
+
 ## 6. Handing over
 
-Another agent may pick up your work tomorrow. The `CHANGELOG.md` entry is the hand-over note.
+Another agent may pick up your work tomorrow. The `CHANGELOG.md` entry is the hand-over note: what changed, which
+gaps, what is next, and what you could not verify. Remove your `claimed:` label when the pull request merges or
+you stop.
