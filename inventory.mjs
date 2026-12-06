@@ -86,7 +86,9 @@ export function createInventory({ get, all, run, transaction, fail, now, has }) 
       return
     }
     for (const event of pending) {
-      move(event.location_id ?? home.id, listingId, event.delta, event.kind, { reference: event.reference })
+      // An outflow with no recorded location (a legacy sale shipped) leaves from a location that holds the units.
+      const where = event.location_id ?? (event.delta < 0 ? stocked(listing, -event.delta)?.id ?? home.id : home.id)
+      move(where, listingId, event.delta, event.kind, { reference: event.reference })
       apply(event.kind, event.reference)
     }
     let difference = listing.units - (totalOnHand(listingId) - reserved(listingId))
@@ -115,6 +117,9 @@ export function createInventory({ get, all, run, transaction, fail, now, has }) 
     for (const { id } of all("SELECT id FROM listing WHERE kind='product'")) sync(id)
   }
 
+  const stocked = (listing, quantity) => all('SELECT * FROM stock_location WHERE org_id=? AND city_id=? AND active=1 ORDER BY created_ms, rowid', listing.org_id, listing.city_id)
+    .find(item => onHand(listing.id, item.id) >= quantity)
+
   // Called by the product pilot before it records a shipment: which location the units leave from.
   function shipFrom(listingId, quantity, requested) {
     const listing = get('SELECT * FROM listing WHERE id=?', listingId)
@@ -124,8 +129,7 @@ export function createInventory({ get, all, run, transaction, fail, now, has }) 
       location = locationOf(requested)
       if (!location || location.org_id !== listing.org_id || location.city_id !== listing.city_id || !location.active) fail(400, 'Choose an active location of this business in this city.')
     } else {
-      location = all('SELECT * FROM stock_location WHERE org_id=? AND city_id=? AND active=1 ORDER BY created_ms, rowid', listing.org_id, listing.city_id)
-        .find(item => onHand(listingId, item.id) >= quantity) ?? defaultLocation(listing.org_id, listing.city_id)
+      location = stocked(listing, quantity) ?? defaultLocation(listing.org_id, listing.city_id)
     }
     if (onHand(listingId, location.id) < quantity) fail(409, `Only ${onHand(listingId, location.id)} on hand at ${location.name}. Receive or transfer stock first.`)
     return location.id
@@ -170,6 +174,7 @@ export function createInventory({ get, all, run, transaction, fail, now, has }) 
     },
     receive(actor, fields) {
       const { location, listing } = stockOf(actor, fields)
+      if (!location.active) fail(409, `${location.name} is inactive. Reactivate it or receive at another location.`)
       const quantity = whole(fields.quantity, 1, 10000, 'Quantity')
       if (listing.units + quantity > 10000) fail(409, 'Available stock would exceed 10,000 units.')
       run('UPDATE listing SET units=units+? WHERE id=?', quantity, listing.id)
@@ -180,6 +185,8 @@ export function createInventory({ get, all, run, transaction, fail, now, has }) 
       const counted = whole(fields.counted, 0, 100000, 'Counted units')
       const delta = counted - onHand(listing.id, location.id)
       if (!delta) fail(409, 'The count matches what is on hand.')
+      // An inactive location can be counted down (to empty it), never up: stock there cannot ship.
+      if (delta > 0 && !location.active) fail(409, `${location.name} is inactive. Reactivate it before adding stock.`)
       // Units promised to paid orders stay promised: a count can lower what is for sale, not what is owed.
       if (listing.units + delta < 0) fail(409, `This count leaves less than the ${reserved(listing.id)} units already promised to customers. Ship, cancel or transfer first.`)
       if (listing.units + delta > 10000) fail(409, 'Available stock would exceed 10,000 units.')

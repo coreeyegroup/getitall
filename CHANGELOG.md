@@ -21,7 +21,8 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     City operators see every distributor's stock in their city, read-only.
 - Migration 014 (additive). The units for sale (`listing.units`) stay the number every release reads and writes, so
   rolling back to 0.13.0 keeps working; the ledger catches up at the next start.
-- Tests: 56 (54 existing pass; ledger and backup expect 14 migrations; 2 new in `inventory.test.mjs`).
+- Tests: 57 (54 existing pass; ledger and backup expect 14 migrations; 3 new in `inventory.test.mjs`, including the
+  review fixes: no stock is added at an inactive location, and a legacy sale ships from a location that holds the unit).
 - Verified: full suite; release check; browser smoke of `/inventory`; one database 0.14.0 → 0.13.0 (an order shipped
   there) → 0.14.0 books the shipment once.
 - Not verified: Ubuntu install; phone layout; very large catalogues (the page lists every product per location).

@@ -105,6 +105,9 @@ test('locations: opening balances, receive, transfer, count, and the rejects tha
   await result(stock(seller, 'transfer', { location: back.id, to: main.id, listing: 'tools', quantity: '2' }))
   await result(stock(seller, 'set_location', { location: back.id, active: '0' }))
   await result(stock(seller, 'set_location', { location: main.id, active: '0' }), 409)
+  // Stock cannot be added where it can never ship from; counting it down stays possible.
+  await result(stock(seller, 'receive', { location: back.id, listing: 'tools', quantity: '1' }), 409)
+  await result(stock(seller, 'count', { location: back.id, listing: 'tools', counted: '1' }), 409)
   const html = await (await seller.page('/inventory')).text()
   assert.match(html, /Stock and locations/)
   assert.match(html, /Back room \(inactive\)/)
@@ -169,4 +172,21 @@ test('orders ship from a location; returns, stock edits and unexplained changes 
   assert.equal(cedar.unexplained.length, 1)
   assert.equal(cedar.unexplained[0].delta, -2)
   for (const listing of cedar.listings) assert.equal(listing.difference, 0, listing.id + ' balances')
+})
+
+test('a legacy sale ships from a location that holds the unit', async t => {
+  const { login } = await fixture(t)
+  const [seller, customer] = await Promise.all([login('seller'), login('customer')])
+  let cedar = scopeOf(await result(seller('/inventory')), 'supply')
+  const main = cedar.locations[0]
+  await result(stock(seller, 'add_location', { org: 'supply', city: 'bengaluru', name: 'Store room', address: 'Synthetic' }))
+  cedar = scopeOf(await result(seller('/inventory')), 'supply')
+  const room = cedar.locations.find(item => item.name === 'Store room')
+  await result(stock(seller, 'transfer', { location: main.id, to: room.id, listing: 'tools', quantity: '2' }))
+  const { id } = await result(customer('/checkout', { listing: 'tools', expectedPrice: '89900', key: randomUUID(), zone: 'Indiranagar' }))
+  for (const action of ['pack', 'ship']) await result(seller('/action', { id, action, note: 'Synthetic' }))
+  cedar = scopeOf(await result(seller('/inventory')), 'supply')
+  const tools = row(cedar, 'tools')
+  assert.deepEqual([tools.by_location[main.id], tools.by_location[room.id], tools.on_hand, tools.difference], [0, 1, 1, 0])
+  assert.equal(cedar.movements.find(item => item.reason === 'legacy_shipment').location_id, room.id)
 })
