@@ -14,7 +14,7 @@ const holdDuration = 10 * 60 * 1000
 const cartKey = rows => createHash('sha256').update(JSON.stringify(rows.map(row => [row.id, row.quantity, row.price]))).digest('hex')
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
-export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment, partners, taxes }) {
+export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment, partners, taxes, inventory }) {
   // Fee for units of a committed line, at the rate fixed when the cart was reserved (DEC-5).
   const lineFee = (line, quantity) => feeFor(line.price, quantity, commission.rateOf('product_line', line.id))
   const pay = (order, to, options) => payments.transition('product_order', order.id, to, options)
@@ -234,7 +234,11 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       const tracking = checkedText(fields.reference, 80)
       if (totals('product_shipment', line.id) + quantity > line.quantity) fail(409, 'Quantity exceeds unshipped units.')
       if (get('SELECT 1 FROM product_shipment WHERE tracking=?', tracking)) fail(409, 'Tracking reference already in use.')
-      run("INSERT INTO product_shipment VALUES (?,?,?,?,'shipped')", randomUUID(), line.id, quantity, tracking)
+      // The units leave a stock location that holds them (DEC-22); the seller may name one.
+      const from = inventory.shipFrom(line.listing_id, quantity, fields.location)
+      const shipment = randomUUID()
+      run("INSERT INTO product_shipment VALUES (?,?,?,?,'shipped')", shipment, line.id, quantity, tracking)
+      inventory.recordShipment(shipment, from)
       fulfilment.orderAction(actor, order, 'shipped', { tracking })
       audit(actor, order, 'product_shipped', tracking)
       return
@@ -402,7 +406,11 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
         const location = perform(actor, fields)
         // Tax documents follow the facts this command recorded (shipment, refund, payout), in the same transaction.
         const order = location.match(/^\/product-orders\/(.+)$/)?.[1]
-        if (order) taxes.sync('product_order', order)
+        if (order) {
+          inventory.syncOrder(order)
+          taxes.sync('product_order', order)
+        } else if (fields.action === 'edit_product') inventory.sync(fields.listing, { actor, note: 'Stock changed on the listing' })
+        else if (fields.org) inventory.syncOrg(fields.org)
         run('INSERT INTO product_command VALUES (?,?,?,?)', actor, commandId, hash, location)
         return location
       })
@@ -435,6 +443,9 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
         ...line, shipments: all('SELECT * FROM product_shipment WHERE line_id=? ORDER BY rowid', line.id),
         returns: all('SELECT * FROM product_return WHERE line_id=? ORDER BY rowid', line.id),
         ...(roles.finance || roles.seller ? { commission_bps: commission.rateOf('product_line', line.id) } : {}),
+        // Where the seller can ship from: active locations with units on hand (DEC-22).
+        ...(roles.seller ? { locations: all("SELECT id, name FROM stock_location WHERE org_id=? AND city_id=? AND active=1 ORDER BY created_ms, rowid", order.org_id, order.city_id)
+          .map(location => ({ ...location, on_hand: inventory.onHand(line.listing_id, location.id) })) } : {}),
       }))
       const moneyView = roles.customer || roles.operator || roles.finance
       const charges = payments.list('product_order', id)

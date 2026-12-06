@@ -18,6 +18,7 @@ import { commissionPages } from './commission-pages.mjs'
 import { settingsPages } from './settings-pages.mjs'
 import { partnerPages } from './partner-pages.mjs'
 import { taxPages, DOCUMENT_TITLES } from './tax-pages.mjs'
+import { inventoryPages } from './inventory-pages.mjs'
 import { MAX_DOCUMENT_BYTES } from './partners.mjs'
 import { createAccountControl } from './account-control.mjs'
 import { createAccessGateway } from './access-gateway.mjs'
@@ -114,6 +115,7 @@ const commissionView = commissionPages({ escape, form, date })
 const settingsView = settingsPages({ escape, form, money, date })
 const partnerView = partnerPages({ escape, form, date })
 const taxView = taxPages({ escape, form, money, date })
+const inventoryView = inventoryPages({ escape, form, date })
 const words = key => String(key ?? '').replaceAll('_', ' ')
 // Order or booking, fulfilment or visit, and payment are separate answers (DEC-6).
 function statusPanel(status, payments, currency) {
@@ -173,6 +175,7 @@ export function createApp(revision = 'development', options = {}) {
       ...(store.roles(actor).includes('finance') ? [['/commission', 'Commission rules']] : []),
       ...(store.roles(actor).includes('operator') ? [['/operations', 'Control tower'], ['/partner-review', 'Partner verification']] : []),
       ...(store.partners.memberOrgs(actor).length ? [['/partner', 'Business verification']] : []),
+      ...(store.roles(actor).some(role => ['seller', 'operator'].includes(role)) ? [['/inventory', 'Stock and locations']] : []),
       ['/tax', 'Invoices and statements'],
     ]
     return links.length ? `<div class="links">${links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</div>` : ''
@@ -270,7 +273,7 @@ export function createApp(revision = 'development', options = {}) {
       if (request.method === 'POST') {
         const signIn = route === '/sign-in'
         const allowed = ['/sign-in', '/sign-out', '/checkout', '/city', '/action', '/product-action', '/service-action', '/rollout-action', '/commission-action',
-          '/settings-action', '/supplier-action', '/partner-action', '/partner-document'].includes(route)
+          '/settings-action', '/supplier-action', '/partner-action', '/partner-document', '/inventory-action'].includes(route)
         if (!allowed) {
           response.setHeader('Allow', 'GET, HEAD')
           throw new DomainError(405, 'Method not allowed.')
@@ -362,6 +365,10 @@ export function createApp(revision = 'development', options = {}) {
           const location = store.commission.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
         }
+        if (route === '/inventory-action') {
+          const location = store.inventory.command(actor, fields)
+          return api ? json(200, { location }) : redirect(location)
+        }
         if (route === '/partner-action') {
           const location = store.partners.command(actor, fields)
           return api ? json(200, { location }) : redirect(location)
@@ -445,6 +452,12 @@ export function createApp(revision = 'development', options = {}) {
         store.service.expire()
         const cities = store.fulfilment.atRisk(actor)
         return api ? json(200, { cities }) : render(200, 'Control tower', controlTower(cities))
+      }
+      if (route === '/inventory') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        store.product.expire()
+        const record = store.inventory.view(actor)
+        return api ? json(200, record) : render(200, 'Stock and locations', inventoryView.view(session, record))
       }
       if (route === '/tax' || taxDocumentId || statementId) {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')

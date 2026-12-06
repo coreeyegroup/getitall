@@ -4,6 +4,30 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.14.0] · 2026-12-06 · Agent: Claude
+- Stage 3c · Stock locations and a stock ledger (MW-6). Gap G-13 partly closed.
+  - **Locations (DEC-22).** Distributors open `/inventory` (link "Stock and locations") to add shops, warehouses or
+    dark stores per city, and switch a location off once it holds no stock (the last active one stays). Each business
+    gets a "Main store" automatically, holding its existing stock. Adding and switching locations is audited.
+  - **Stock moves.** Receive stock at a location, record a physical count, and transfer between locations. Every
+    change is an append-only movement with who, when, why and a note. Receive and count change the units for sale;
+    a transfer does not. A count can never leave fewer units than customers have already paid for.
+  - **Ship from a location.** Shipping a product order now asks where it ships from when there is more than one
+    location (default: the first location with enough stock). Restocked returns go back to the location they left.
+  - **Promised vs for sale.** For each product: on hand per location, promised to customers (paid or held, not yet
+    shipped), for sale, and any difference. Stock edits on the listing page become attributed adjustments.
+  - **Unexplained changes surfaced, not hidden.** A change no command explains (for example one an older release made
+    after a rollback) is booked as a `reconcile` movement at the next start and listed under "Unexplained changes".
+    City operators see every distributor's stock in their city, read-only.
+- Migration 014 (additive). The units for sale (`listing.units`) stay the number every release reads and writes, so
+  rolling back to 0.13.0 keeps working; the ledger catches up at the next start.
+- Tests: 56 (54 existing pass; ledger and backup expect 14 migrations; 2 new in `inventory.test.mjs`).
+- Verified: full suite; release check; browser smoke of `/inventory`; one database 0.14.0 → 0.13.0 (an order shipped
+  there) → 0.14.0 books the shipment once.
+- Not verified: Ubuntu install; phone layout; very large catalogues (the page lists every product per location).
+- Next: O-3 answer; stage 4 real payments (G-07). Still open in G-13: batches and expiry, per-location reservations
+  (orders are matched to a location only when they ship), and choosing the nearest location at checkout.
+
 ## [0.13.0] · 2026-12-06 · Agent: Claude
 - Stage 3b · GST, invoices and statements (MW-5). Gap G-05 partly closed. Owner decision O-3 (who issues invoices) is
   still open; this release uses the recommended answer, "follow GST law per line", as a reversible default (DEC-19).

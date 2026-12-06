@@ -113,7 +113,8 @@ export function productPages({ escape, form, money, date }) {
         ${roles.finance && item.state === 'received' ? act('refund_return', 'Confirm simulated line refund', '', { ...fields, reference: item.id }) : ''}</li>`).join('')
       return `<li><h2>${escape(line.name)}</h2><p>${line.quantity} ordered · ${shipped} shipped · ${delivered} delivered</p>
         ${roles.seller && active && shipped < line.quantity ? act('ship_product', 'Record shipment',
-          quantity(1, line.quantity - shipped) + text('Synthetic tracking reference', 'reference'), fields) : ''}
+          quantity(1, line.quantity - shipped) + text('Synthetic tracking reference', 'reference') +
+          ((line.locations ?? []).length > 1 ? select('Ship from', 'location', line.locations.map(item => [item.id, `${item.name} (${item.on_hand} on hand)`])) : ''), fields) : ''}
         ${shipments ? '<h3>Shipments</h3><ul>' + shipments + '</ul>' : ''}
         ${roles.customer && active && !payout && returnable > 0 ? act('request_return', 'Request line return',
           quantity(1, returnable) + text('Return reason', 'note'), fields) : ''}

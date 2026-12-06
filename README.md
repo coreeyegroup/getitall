@@ -6,6 +6,13 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Stage 3c stock locations (0.14.0)
+
+Distributors keep stock at one or more locations per city (`/inventory`, link "Stock and locations"): receive,
+count and transfer stock, and choose where each order ships from. Every change is in an append-only stock ledger;
+the page shows on hand, promised to customers and for sale, and lists any change no command explains. City
+operators see it read-only. Decision DEC-22.
+
 ## Stage 3b GST, invoices and statements (0.13.0)
 
 Distributors invoice goods when they ship; providers (or the platform, for s.9(5) home services) invoice services

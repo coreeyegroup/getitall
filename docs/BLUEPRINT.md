@@ -100,7 +100,7 @@ record), GST TCS as e-commerce operator, section 194-O TDS, GST on certain marke
 | 2b · Fulfilment and availability | 0.11.0 | Fulfilment and visit records (G-03); availability windows replace browsing slot listings (G-04); service levels and control tower | done |
 | 3a · Partner onboarding | 0.12.0 | Self-onboarding with KYC, bank account and documents; operator verification; payout hold after a bank change | done |
 | 3b · Tax and invoices | 0.13.0 | GST rules, invoices, credit notes, commission invoices, payout statements (O-3 on the recommended default) | done |
-| 3c · Inventory locations | — | Stock by location and reservations (G-13) | planned |
+| 3c · Inventory locations | 0.14.0 | Stock by location, append-only stock ledger, promised units, ship from a location (G-13 partly) | done |
 | 4 · Real payments | — | Provider adapter, split settlement, idempotent webhooks, daily reconciliation | planned |
 | Pilot gate | — | Full pilot-day drills; CA and lawyer sign-off | owner |
 
