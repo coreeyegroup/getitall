@@ -26,7 +26,7 @@ export function servicePages({ escape, form, money, date }) {
       const packages = record.packages.filter(p => p.city_id === r.city_id && p.org_id === r.org_id)
       return `<li><h2>${escape(r.name)}</h2><p>${escape(r.city_id)} · ${escape(words(r.state))}</p>
         ${r.note ? `<p>${escape(r.note)}</p>` : ''}
-        ${own && ['draft','declined'].includes(r.state) ? command(session, 'apply_provider', 'Submit provider profile', input('Synthetic qualification summary', 'note'), fields) : ''}
+        ${own && ['draft','declined'].includes(r.state) ? '<p>Before approval, complete <a href="/partner">business verification</a> (PAN, GST, bank account, documents).</p>' + command(session, 'apply_provider', 'Submit provider profile', input('Synthetic qualification summary', 'note'), fields) : ''}
         ${r.can_review && r.state === 'submitted' ? command(session, 'review_provider', 'Review provider',
           select('Decision', 'decision', [['approved','Approve'],['declined','Decline']]), fields) : ''}
         ${own && r.state === 'approved' ? command(session, 'publish_package', 'Create package',

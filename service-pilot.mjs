@@ -2,7 +2,8 @@
  * service-pilot.mjs · Service bookings: provider review, packages and slots, holds, payment simulation, dispatch, visits, extras, issues and settlement.
  *
  * Purpose: Own service_* tables (except service_category) and service listing rows; call catalogue, commission and payments inside each idempotent command transaction.
- * Must never: write payment state directly, resend a visit after a safety hold without trust review, or pay out without a second finance actor.
+ * Must never: write payment state directly, resend a visit after a safety hold without trust review, or pay out without a second finance actor;
+ *   approve a business for the first time before partners.requireVerified passes, or pay out while partners.payoutHold applies (DEC-17, DEC-18).
  * Dependencies: catalogue.mjs, commission.mjs, payments.mjs, lifecycle.mjs. Consumers: store.mjs, app.mjs.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -12,7 +13,7 @@ import { serviceBookingStatus } from './lifecycle.mjs'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const moving = ['pending_assignment', 'assigned', 'accepted']
 
-export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, availability, fulfilment }) {
+export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, availability, fulfilment, partners }) {
   const pay = (b, to, options) => payments.transition('service_booking', b.id, to, options)
   const text = (value, max = 240) => {
     const result = value?.trim()
@@ -96,6 +97,8 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
     } else if (action === 'review_provider') {
       if (actor === person) fail(403, 'A reviewer cannot approve their own provider profile.')
       if (review.state !== 'submitted' || !['approved','declined'].includes(fields.decision)) fail(409, 'Provider review is not available.')
+      // DEC-17: the first approval that makes the business visible waits for partner verification.
+      if (fields.decision === 'approved' && !get('SELECT approved FROM organization WHERE id=?', org).approved) partners.requireVerified(org)
       run('UPDATE service_provider_review SET state=? WHERE actor_id=? AND city_id=? AND org_id=?', fields.decision, person, city, org)
       // As with seller approval: an approved professional makes their organisation visible (organisations created in
       // platform settings start unapproved, DEC-12).
@@ -303,6 +306,8 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
     } else if (action === 'approve_payout') {
       if (p?.state !== 'prepared' || unsettledIssue(b)) fail(409, 'The payout is unavailable or has an open exception.')
       if (p.maker === actor) fail(403, 'A different finance actor must approve the payout.')
+      const hold = partners.payoutHold(b.org_id)
+      if (hold) fail(409, hold)
       post(b, 'payout', 'provider_payable', 'simulated_clearing', p.amount)
       run("UPDATE service_payout SET state='submitted',checker=?,reference=? WHERE booking_id=?", actor, 'service-' + randomUUID(), b.id)
     } else if (action === 'reverse_payout') {

@@ -6,6 +6,13 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Stage 3a partner onboarding (0.12.0)
+
+Distributors and service businesses enter their business details, PAN, GST, payout bank account and documents at
+`/partner`; city operators check each part against an accepted document at `/partner-review`. A new business is
+approved only after verification, and payouts wait whenever a new bank account is not yet verified. Documents are
+stored in the state directory under `documents/` (back it up with the database). Decisions DEC-17 and DEC-18.
+
 ## Stage 2b fulfilment and availability (0.11.0)
 
 Distributors accept and pack orders against promise times set per city; providers publish working windows and

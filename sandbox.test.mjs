@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createApp } from './app.mjs'
+import { verifyPartner } from './partner-support.test.mjs'
 
 async function fixture(t, now) {
   const directory = await mkdtemp(join(tmpdir(), 'getitall-test-'))
@@ -40,11 +41,13 @@ async function fixture(t, now) {
     const cookie = auth.headers.get('set-cookie')
     assert.match(cookie, /HttpOnly; SameSite=Strict/)
     const { csrf } = await auth.json()
-    return (path, fields) => fetch(host + '/api/v1' + path, {
+    const client = (path, fields) => fetch(host + '/api/v1' + path, {
       method: fields ? 'POST' : 'GET',
       headers: { cookie: cookie.split(';')[0], 'content-type': 'application/json', 'x-csrf-token': csrf },
       body: fields ? JSON.stringify(fields) : undefined,
     })
+    client.upload = form => fetch(host + '/api/v1/partner-document', { method: 'POST', headers: { cookie: cookie.split(';')[0], 'x-csrf-token': csrf }, body: form })
+    return client
   }
   return { api, base, dbPath, directory, start, login, accessCode }
 }
@@ -185,7 +188,7 @@ test('snapshot and restore to a separate database preserve an in-flight order an
   const restored = join(directory, 'restored.sqlite')
   for (const [mode, from, to] of [['snapshot', dbPath, snapshot], ['restore', snapshot, restored]]) {
     const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', mode, from, to], { encoding: 'utf8' }))
-    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, payments: 1, migrations: 11, managed_cities: 1 })
+    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, payments: 1, migrations: 12, managed_cities: 1 })
   }
   const duplicate = spawnSync(process.execPath, ['backup.mjs', 'restore', snapshot, restored], { encoding: 'utf8' })
   assert.equal(duplicate.status, 1)
@@ -446,6 +449,8 @@ test('product pilot: seller approval, inventory, price revalidation and last-sto
   await result(productCommand(applicant, 'list_product', listing), 403)
   await result(productCommand(applicant, 'apply_seller', { ...scope, note: 'Synthetic seller profile' }))
   await result(productCommand(otherOperator, 'review_seller', { ...scope, decision: 'approved' }), 403)
+  await result(productCommand(operator, 'review_seller', { ...scope, decision: 'approved' }), 409)
+  await verifyPartner(applicant, operator, 'north')
   await result(productCommand(operator, 'review_seller', { ...scope, decision: 'approved' }))
   await result(productCommand(applicant, 'list_product', listing))
   const { listings } = await result(api('/products'))
