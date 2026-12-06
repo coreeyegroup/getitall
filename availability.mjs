@@ -72,8 +72,9 @@ export function createAvailability({ get, all, run, fail, now, has }) {
       WHERE w.city_id=? AND w.org_id=? AND w.state='active' AND w.end_ms>? AND w.start_ms<? ORDER BY w.start_ms`,
     pkg.city_id, pkg.org_id, earliest, now() + HORIZON)
     for (const window of rows) {
-      for (let start = Math.max(window.start_ms, earliest); start + length <= window.end_ms; start += STEP) {
-        if (start % STEP || found.has(start)) continue
+      // Windows may start off the grid (for example 09:15): begin at the next grid point inside the window.
+      for (let start = Math.ceil(Math.max(window.start_ms, earliest) / STEP) * STEP; start + length <= window.end_ms; start += STEP) {
+        if (found.has(start)) continue
         if (!busy(window.provider_id, start, start + length)) found.set(start, true)
       }
     }

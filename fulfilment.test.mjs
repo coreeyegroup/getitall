@@ -128,12 +128,14 @@ test('fulfilment: distributor accepts and packs, promise times are fixed at paym
 
 test('availability: customers book a time inside a provider window; visits record who went and whether they were late', async t => {
   let clock = Date.now()
-  const { login, api } = await fixture(t, () => clock)
-  const [customer, other, operator, provider] = await Promise.all(['customer', 'customer-two', 'operator', 'provider'].map(login))
+  const { login, api, dbPath, restart } = await fixture(t, () => clock)
+  let [customer, other, operator, provider] = await Promise.all(['customer', 'customer-two', 'operator', 'provider'].map(login))
   const day = Math.ceil((clock + 4 * 86400000) / 86400000) * 86400000 - 19800000 + 9 * hour   // 09:00 India, clear of seeded slots
   const fields = { city: 'bengaluru', org: 'field' }
   await result(service(provider, 'publish_window', { ...fields, start: local(day), end: local(day + 2 * hour) }))
   await result(service(provider, 'publish_window', { ...fields, start: local(day + hour), end: local(day + 3 * hour) }), 409)
+  // A window starting off the grid offers the next grid points inside it.
+  await result(service(provider, 'publish_window', { ...fields, start: local(day + 5 * hour + 15 * minute), end: local(day + 7 * hour + 15 * minute) }))
   await result(service(provider, 'publish_window', { ...fields, start: local(clock - hour), end: local(clock) }), 400)
   await result(service(customer, 'publish_window', { ...fields, start: local(day + 5 * hour), end: local(day + 6 * hour) }), 403)
 
@@ -143,6 +145,8 @@ test('availability: customers book a time inside a provider window; visits recor
   const pkg = await result(api('/service-package/pilot-cleaning'))
   const fromWindow = pkg.times.filter(item => !item.slot && item.start_ms >= day && item.start_ms < day + 2 * hour).map(item => item.start_ms)
   assert.deepEqual(fromWindow, [day, day + 30 * minute, day + hour])
+  assert.deepEqual(pkg.times.filter(item => item.start_ms > day + 5 * hour && item.start_ms < day + 8 * hour).map(item => (item.start_ms - day) / minute),
+    [330, 360])
 
   const { location } = await result(service(customer, 'reserve_choice', { package: 'pilot-cleaning', choice: 'time:' + (day + 30 * minute), zone: 'Indiranagar', amount: '119900' }))
   const booking = location.split('/').at(-1)
@@ -167,6 +171,13 @@ test('availability: customers book a time inside a provider window; visits recor
   assert.deepEqual([visit.state, visit.provider_id, visit.late, visit.arrived_ms], ['in_progress', 'provider', true, clock])
   await result(service(provider, 'complete', { booking, note: 'Synthetic done' }))
   assert.deepEqual((await result(customer(location))).visits.map(item => item.state), ['done'])
+  // A later refund leaves the visit's outcome and history as they were.
+  const db = new DatabaseSync(dbPath)
+  db.prepare("UPDATE service_booking SET state='refunded' WHERE id=?").run(booking)
+  db.close()
+  await restart()
+  const after = (await result((await login('customer'))(location))).visits[0]
+  assert.deepEqual([after.state, after.arrived_ms, after.late], ['done', visit.arrived_ms, true])
 
   // Withdrawing a window removes its open times; a window cannot be withdrawn by someone else.
   const windows = (await result(provider('/service-desk'))).windows

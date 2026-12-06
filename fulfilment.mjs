@@ -109,6 +109,8 @@ export function createFulfilment({ get, all, run, fail, now, has }) {
     const current = get('SELECT * FROM service_visit WHERE booking_id=? AND visit=?', b.id, b.visit)
     if (current?.state === state && current.start_ms === b.start_ms && current.provider_id === (b.assigned_to ?? null)) return
     if (!current && state === 'cancelled') return
+    // A refund after the work happened (or after a no-show) is money, not a visit outcome: keep the visit's history.
+    if (state === 'cancelled' && ['done', 'no_show'].includes(current?.state)) return
     const at = now()
     // Keep an earlier timestamp for a step already reached; a reschedule (new start time) starts the steps again.
     const keep = current && current.start_ms === b.start_ms ? current : {}
