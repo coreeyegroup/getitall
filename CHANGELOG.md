@@ -22,7 +22,7 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
   - **Payout hold (DEC-18).** After a bank account is added or replaced, product settlements, service payouts and
     legacy payouts are refused until the new account is verified.
 - Migration 012 (additive). Documents live in `STATE_DIRECTORY/documents` (`/var/lib/getitall/documents`).
-- Tests: 50 (47 existing pass; ledger and backup now expect 12 migrations; three approval tests now verify the
+- Tests: 50 (47 existing pass; review fixes: accepted documents no longer count toward the 20-document limit, and re-uploading a damaged file repairs it; ledger and backup now expect 12 migrations; three approval tests now verify the
   business first, using `partner-support.test.mjs`; 3 new in `partners.test.mjs`).
 - Verified: full suite; browser smoke (save profile, upload a PDF, operator accepts it and verifies identity); one
   database 0.12.0 → 0.11.0 → 0.12.0 keeps the bank account, its hold and a change made by the older release.

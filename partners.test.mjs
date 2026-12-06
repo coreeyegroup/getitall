@@ -158,6 +158,12 @@ test('onboarding: partner staff enter details, reviewers verify each part agains
   const files = await readdir(join(directory, 'documents'))
   for (const file of files) await writeFile(join(directory, 'documents', file), 'tampered')
   assert.equal((await applicant.page('/partner-document/' + stored.id)).status, 410)
+  // Uploading the same file again repairs the damaged copy for every row that points to it.
+  await result(uploadDocument(applicant, 'north', 'pan'))
+  const repaired = await applicant.page('/partner-document/' + stored.id)
+  assert.equal(repaired.status, 200)
+  assert.deepEqual(Buffer.from(await repaired.arrayBuffer()), pdf('pan'))
+  assert.ok(!(await readdir(join(directory, 'documents'))).some(name => name.startsWith('.')), 'no temporary files left')
 
   // The browser form posts the same upload with its CSRF field; a missing field is refused.
   const form = new FormData()
@@ -199,8 +205,14 @@ test('approval waits for verification; payouts wait while a new bank account is 
   const held = await result(finance('/action', { id: second, action: 'payout' }), 409)
   assert.match(held.error, /Payout on hold/)
   await result(finance('/action', { id: first, action: 'payout' }), 409)
+  // Up to 20 open (pending or rejected) documents; accepted ones are history and never block fresh proof.
+  for (let index = 0; index < 20; index += 1) await result(uploadDocument(seller, 'supply', 'other', pdf('other ' + index)))
+  await result(uploadDocument(seller, 'supply', 'bank_proof'), 409)
+  for (const doc of (await result(operator('/partner-review'))).queue.find(item => item.id === 'supply').documents) {
+    await result(partnerCommand(operator, 'review_document', { document: doc.id, decision: 'accepted' }))
+  }
   await result(uploadDocument(seller, 'supply', 'bank_proof'))
-  const proof = (await result(operator('/partner-review'))).queue.find(item => item.id === 'supply').documents[0]
+  const proof = (await result(operator('/partner-review'))).queue.find(item => item.id === 'supply').documents.find(item => item.kind === 'bank_proof')
   await result(partnerCommand(operator, 'review_document', { document: proof.id, decision: 'accepted' }))
   await result(partnerCommand(operator, 'verify', { org: 'supply', item: 'bank', decision: 'verified' }))
   await result(finance('/action', { id: second, action: 'payout' }))

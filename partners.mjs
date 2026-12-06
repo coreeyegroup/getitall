@@ -20,7 +20,7 @@
  * Position: domain module "partners".
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -261,14 +261,16 @@ export function createPartners({ get, all, run, transaction, fail, now, document
       organisation(org)
       member(actor, org)
       if (!DOCUMENT_KINDS.includes(kind)) fail(400, 'Choose what the document is.')
-      if (get("SELECT count(*) AS n FROM partner_document WHERE org_id=? AND state<>'withdrawn'", org).n >= MAX_DOCUMENTS) {
-        fail(409, `Withdraw an older document first: up to ${MAX_DOCUMENTS} documents per business.`)
+      // The limit counts documents still open (pending or rejected); accepted ones are evidence history and never
+      // block a new upload, such as fresh proof for a replaced bank account.
+      if (get("SELECT count(*) AS n FROM partner_document WHERE org_id=? AND state IN ('pending','rejected')", org).n >= MAX_DOCUMENTS) {
+        fail(409, `Withdraw a pending or rejected document first: up to ${MAX_DOCUMENTS} open documents per business.`)
       }
-      try {
-        writeFileSync(join(documentDir, sha256), file.bytes, { flag: 'wx', mode: 0o600 })
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error
-      }
+      // Write to a temporary name, then rename over the target: a partial or damaged copy from earlier is replaced
+      // by these verified bytes, and a reader never sees a half-written file.
+      const temporary = join(documentDir, `.${sha256}.${randomUUID()}`)
+      writeFileSync(temporary, file.bytes, { flag: 'wx', mode: 0o600 })
+      renameSync(temporary, join(documentDir, sha256))
       const name = String(file.name ?? '').split(/[\\/]/).pop().replace(/[^\w .()-]/g, '_').slice(0, 100) || 'document'
       const id = randomUUID()
       run("INSERT INTO partner_document VALUES (?,?,?,?,?,?,?,'pending',?,?,NULL,NULL,'')", id, org, kind, name, mediaType,
