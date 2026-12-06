@@ -323,7 +323,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       const reference = 'service-' + randomUUID()
       run("UPDATE service_payout SET state='submitted',checker=?,reference=? WHERE booking_id=?", actor, reference, b.id)
       gateways.instruct('service_booking', b.id, { recipient: 'org:' + b.org_id, amount: p.amount,
-        withheld: taxes.withholding('service_booking', b.id), reference, actor })
+        withheld: taxes.posted('service_booking', b.id), reference, actor })
     } else if (action === 'reverse_payout') {
       if (!p || !['submitted','mismatch','reconciled'].includes(p.state) || f.reference !== p.reference) fail(409, 'An issued payout reference is required.')
       if (actor === p.maker) fail(403, 'A different finance actor must record the reversal.')

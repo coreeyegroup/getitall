@@ -33,7 +33,9 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     automatically. The page shows the sandbox report for each provider.
 - Migration 015 (additive). Payment, journals and payouts keep their shape, so 0.14.0 still runs after a rollback.
 - Tests: 61 (57 existing pass, 3 of them updated because payouts are now net of TDS and s.9(5) GST; 4 new in
-  `gateways.test.mjs`).
+  `gateways.test.mjs`, including the review fixes: approval, split and statement use the amounts preparation kept
+  back even if rates change in between; money that arrives after a failure is recorded and refunded; a second
+  capture for an already-paid payment is flagged for a refund, never recorded twice).
 - Verified: full suite; release check; browser smoke of `/payments-setup`; rollback 0.15.0 → 0.14.0 → 0.15.0.
 - Not verified: any provider's real sandbox or production API; a public webhook ingress (webhooks need direct
   access like every private route); Ubuntu install. Juspay's Basic auth does not sign the body, so live use must

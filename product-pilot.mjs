@@ -324,7 +324,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       const reference = 'demo-' + randomUUID()
       run("UPDATE product_payout SET state='submitted',checker=?,provider_ref=? WHERE order_id=?", actor, reference, order.id)
       gateways.instruct('product_order', order.id, { recipient: 'org:' + order.org_id, amount: payout.amount,
-        withheld: taxes.withholding('product_order', order.id), reference, actor })
+        withheld: taxes.posted('product_order', order.id), reference, actor })
     } else if (action === 'match_settlement') {
       if (!payout || !['submitted','mismatch'].includes(payout.state)) fail(409, 'No submitted payout to reconcile.')
       const reference = checkedText(fields.reference, 100)

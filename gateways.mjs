@@ -146,7 +146,15 @@ export function createGateways({ get, all, run, transaction, fail, now, has, cat
     const handler = handlers[payment.subject_kind]
     if (note.type === 'captured') {
       if (note.amount !== payment.amount || note.currency !== payment.currency) return 'amount_mismatch'
-      if (!['created', 'unknown'].includes(attempt.state)) return attempt.state === 'captured' ? 'already_captured' : 'attempt_closed'
+      if (attempt.state === 'captured') return 'already_captured'
+      // Money arrived after the payment was already captured another way (another provider, or by hand): never
+      // record it twice. It is surfaced so operations refund it at this provider.
+      if (!['initiated', 'failed', 'voided'].includes(payment.state)) {
+        event(null, 'second_capture', payment.id, { attempt: attempt.id, provider, amount: note.amount, action: 'refund at the provider' })
+        return 'second_capture_needs_refund'
+      }
+      // Otherwise every capture counts, even after a failure or a closed attempt: the pilots refund a late one
+      // (the payment machine allows capture after failed or voided).
       setAttempt(attempt, 'captured', { reason: adapter.bodySigned === false ? 'Sender authenticated; body not signed by this provider. Live use must confirm with its status API.' : '' })
       payments.assignProvider(payment.id, provider)
       handler.capture(payment.subject_id, { amount: note.amount, currency: note.currency, reference: uuidFrom(provider + ':' + note.eventId) })
@@ -230,7 +238,7 @@ export function createGateways({ get, all, run, transaction, fail, now, has, cat
       run('INSERT INTO settlement_instruction VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', randomUUID(), kind, id, provider, mode, recipient, amount,
         withheld.tcs, withheld.tds, withheld.gst_9_5, reference, body, 'released', now(), now())
     }
-    event(actor, 'split_released', kind + ':' + id, { provider, amount, ...withheld })
+    event(actor, 'split_released', kind + ':' + id, { provider, amount, tcs: withheld.tcs, tds: withheld.tds, gst_9_5: withheld.gst_9_5 })
   }
 
   // After every pilot command: a held split whose payment was fully refunded is cancelled.

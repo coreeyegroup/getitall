@@ -282,6 +282,15 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
       gst_9_5: Math.max(0, sum(doc => doc.issuer === 'platform', doc => doc.cgst + doc.sgst + doc.igst)) }
   }
 
+  // What preparation actually kept back (journal 'withholding' lines). Approval, the split and the statement use these,
+  // never a recomputation, so a rate change between preparation and approval cannot make the records disagree.
+  function posted(kind, id) {
+    const [table, key] = kind === 'product_order' ? ['product_journal', 'order_id'] : ['service_journal', 'booking_id']
+    const rows = all(`SELECT credit, amount FROM ${table} WHERE ${key}=? AND operation='withholding'`, id)
+    const sum = head => rows.filter(row => row.credit === head + '_payable').reduce((total, row) => total + row.amount, 0)
+    return { tcs: sum('tcs'), tds: sum('tds'), gst_9_5: sum('gst_9_5'), any: rows.length > 0 }
+  }
+
   // A payout gets one statement, with the platform's commission invoice to the partner (DEC-21).
   function syncPayout(kind, id) {
     if (get('SELECT 1 FROM payout_statement WHERE subject_kind=? AND subject_id=?', kind, id)) return
@@ -307,7 +316,9 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
         lines: [{ description: 'Marketplace commission', hsn_sac: p.commission_sac, quantity: 1, rate_bps: p.commission_gst_bps, gross: commission,
           source_kind: kind, source_id: id }] })
     }
-    const kept = withholding(kind, id)
+    // Payouts prepared from 0.15.0 carry what was kept back; older ones only show what would have been (DEC-21).
+    const recorded = posted(kind, id)
+    const kept = recorded.any ? recorded : withholding(kind, id)
     const { number } = nextNumber('platform', 'payout_statement', now())
     run('INSERT INTO payout_statement VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', randomUUID(), number, kind, id, subject.org_id, subject.city_id,
       subject.currency, sum(doc => doc.kind !== 'credit_note', doc => doc.total), -sum(doc => doc.kind === 'credit_note', doc => doc.total),
@@ -435,5 +446,5 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
         effective: ruleFor(category.id) })) }
   }
 
-  return { ruleFor, profile, sync, backfill, withholding, actions, document, forSubject, statement, overview, settingsView }
+  return { ruleFor, profile, sync, backfill, withholding, posted, actions, document, forSubject, statement, overview, settingsView }
 }

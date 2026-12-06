@@ -182,6 +182,20 @@ test('webhooks: signed, idempotent, matched to the right payment, for every prov
   await result(pay(seller, 'simulate_webhook', { kind: 'product_order', subject: second, type: 'failed' }), 403)
   await result(pay(admin, 'simulate_webhook', { kind: 'product_order', subject: second, type: 'failed' }))
   assert.equal((await result(customer('/product-orders/' + second))).order.state, 'payment_failed')
+  // Money that arrives after a failure is still recorded, and refunded because the hold is gone.
+  const late = body.replace(ref, ref2).replace('149900', '89900')
+  assert.equal((await result(webhook('razorpay_route', late, { ...headers, 'x-razorpay-event-id': 'evt_late', 'x-razorpay-signature': sign(late) }))).outcome, 'captured')
+  const refunded = await result(customer('/product-orders/' + second))
+  assert.deepEqual([refunded.order.state, refunded.payments[0].state, refunded.payments[0].refunded], ['late_refunded', 'refunded', 89900])
+  // A capture for a payment already captured another way is never recorded twice; it is flagged for a refund.
+  const third = await hold(customer, 'tools')
+  const ref3 = attemptsFor(await result(admin('/payments-setup')), third)[0].provider_ref
+  const operator = await login('operator')
+  await result(product(operator, 'capture_payment', { order: third, amount: '89900', currency: 'INR', reference: randomUUID() }))
+  const twice = body.replace(ref, ref3).replace('149900', '89900')
+  assert.equal((await result(webhook('razorpay_route', twice, { ...headers, 'x-razorpay-event-id': 'evt_twice', 'x-razorpay-signature': sign(twice) }))).outcome, 'second_capture_needs_refund')
+  assert.equal((await result(customer('/product-orders/' + third))).payments[0].captured, 89900)
+  await result(product(seller, 'edit_product', { city: 'bengaluru', org: 'supply', listing: 'tools', units: '5', price: '89900', published: '1' }))
 
   // Every other provider, through its own signed format.
   for (const provider of ['cashfree_split', 'payu_split', 'juspay', 'nodal_escrow']) {
@@ -238,6 +252,11 @@ test('settlement: split held at capture, statutory amounts kept back, reconcilia
   const shipment = (await result(seller(location))).lines[0].shipments[0].id
   await result(product(seller, 'deliver_product', { order, line, reference: shipment }))
   await result(product(maker, 'prepare_settlement', { order }))
+  // A rate change between preparation and approval does not change what was kept back.
+  const profile = (await result(admin('/settings'))).tax.profile
+  const rates = { legal_name: profile.legal_name, gstin: profile.gstin ?? '', state_code: profile.state_code, address: profile.address,
+    commission_sac: profile.commission_sac, commission_gst: String(profile.commission_gst_bps / 100), tcs: String(profile.tcs_bps / 100) }
+  await result(admin('/settings-action', { action: 'set_tax_profile', commandId: randomUUID(), ...rates, tds: '0.2' }))
   await result(product(checker, 'approve_settlement', { order }))
   const { payout } = await result(maker(location))
   // 149,900 less 10% commission less 0.1% TDS on the taxable value 127,034 (127). Cedar Supply is not registered, so no TCS.
@@ -298,7 +317,7 @@ test('settlement: split held at capture, statutory amounts kept back, reconcilia
   try {
     const row = restarted.db.prepare('SELECT * FROM settlement_instruction WHERE subject_id=?').get(later)
     const amount = restarted.db.prepare('SELECT amount FROM product_payout WHERE order_id=?').get(later).amount
-    assert.deepEqual([row.state, row.amount, row.tds, row.reference], ['released', amount, 76, 'older-release'])
+    assert.deepEqual([row.state, row.amount, row.tds, row.reference], ['released', amount, 152, 'older-release'], 'TDS at the new 0.2% rate on 76,186')
   } finally {
     restarted.db.close()
   }
