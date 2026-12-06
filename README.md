@@ -6,6 +6,13 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Stage 3b GST, invoices and statements (0.13.0)
+
+Distributors invoice goods when they ship; providers (or the platform, for s.9(5) home services) invoice services
+when done; refunds get credit notes; each payout gets a statement and a commission invoice, with TCS and TDS
+computed. Documents are at `/tax` and linked from order and booking pages; GST rules are in Platform settings.
+Decisions DEC-19 to DEC-21. Seeded HSN/SAC codes and rates are synthetic: confirm with a chartered accountant.
+
 ## Stage 3a partner onboarding (0.12.0)
 
 Distributors and service businesses enter their business details, PAN, GST, payout bank account and documents at

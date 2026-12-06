@@ -26,6 +26,7 @@ import { createSettings } from './settings.mjs'
 import { createFulfilment } from './fulfilment.mjs'
 import { createAvailability } from './availability.mjs'
 import { createPartners } from './partners.mjs'
+import { createTaxes } from './taxes.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
@@ -119,6 +120,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
   const payments = createPayments({ get, all, run, fail, now })
   const fulfilment = createFulfilment({ get, all, run, fail, now, has })
   const availability = createAvailability({ get, all, run, fail, now })
+  const taxes = createTaxes({ get, all, run, fail, now, catalogue })
   const partners = createPartners({ get, all, run, transaction, fail, now,
     documentDir: documentDir ?? (path === ':memory:' ? mkdtempSync(join(tmpdir(), 'getitall-documents-')) : join(dirname(path), 'documents')) })
   transaction(() => {
@@ -127,6 +129,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     payments.backfill()
     payments.reconcile()
     fulfilment.backfill()
+    taxes.backfill()
   })
 
   function audit(actor, city, id, action, detail) {
@@ -197,18 +200,19 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
   const dashboard = createDashboards({ get, all, rollout, fail })
-  const service = createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, availability, fulfilment, partners })
+  const service = createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, availability, fulfilment, partners, taxes })
   const suppliers = createSuppliers({ get, all, run, transaction, fail, now, catalogue })
-  const settings = createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment })
+  const settings = createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment, taxes })
   return {
     db,
     rollout,
     accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength,adminEligible:actor => dashboard.choices(actor).includes('admin') }),
     dashboard,
-    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment, partners }),
+    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment, partners, taxes }),
     service,
     fulfilment,
     partners,
+    taxes,
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     organizations: () => all('SELECT id,name FROM organization ORDER BY name'),
     cities: () => all('SELECT * FROM city ORDER BY id'),

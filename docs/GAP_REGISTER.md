@@ -11,7 +11,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | G-02 | Commission hard-coded at 10% in three places. | **closed** (0.9.0) | Governed rules, snapshots per line/booking/sale. `commerce.test.mjs` › commission. |
 | G-03 | Order, payment and booking state mixed in one column. | **partly closed** (0.11.0) | 0.9.0 separated payments. 0.11.0 adds fulfilment records (acceptance, packing, promise times, events) and visit records (per visit provider, times, outcome, lateness) that answer the fulfilment and visit questions (DEC-14, DEC-16). The legacy `state` still drives the workflow for rollback compatibility; retire it as writer when 0.10 rollback is no longer needed. `fulfilment.test.mjs`. |
 | G-04 | Each service time slot is stored as a listing row. | **closed for customers** (0.11.0) | Providers publish windows; customers browse packages and pick a time; the appointment row is created at booking (DEC-15). The listing row behind an appointment remains internally for bookings and rollback. `fulfilment.test.mjs` › availability. |
-| G-05 | No tax (GST), invoices or credit notes. | open | Stage 3. Needs owner decision O-3 (invoicing entity) and tax advice; model tax lines per order line with HSN/SAC codes. |
+| G-05 | No tax (GST), invoices or credit notes. | **partly closed** (0.13.0) | Tax rules per category, tax invoices and bills of supply, credit notes, commission invoices and payout statements (DEC-19–21). `taxes.test.mjs`. Next: owner answer to O-3; CA review of codes, rates and layouts; withhold TCS/TDS/s.9(5) GST from payouts (stage 4); B2B invoices with the buyer's GSTIN; e-invoicing (IRN) above the turnover threshold; GSTR-1/GSTR-8 exports; legacy pre-0.9 sales are not invoiced. |
 | G-06 | No seller or professional self-onboarding (KYC, bank details, documents). | **partly closed** (0.12.0) | Partner staff enter business details, PAN, GST, bank account and documents at `/partner`; city operators verify each part against an accepted document at `/partner-review`; first approval waits for verification (DEC-17); payouts hold after a bank change (DEC-18). `partners.test.mjs`. Next: account creation still by a platform admin (invite-only pilot); automated PAN/GSTIN/bank checks; per-person background checks for professionals (after O-4); document retention rules (DPDP); back up `documents/` with the database. |
 | G-07 | No real payments or split settlement. | open | Stage 4, after O-2. Provider adapter behind payments.mjs; webhooks idempotent by provider event ID. |
 | G-08 | Mixed product + service cart, multi-seller cart. | open | After O-1. Payment model already supports several charges. |
@@ -29,7 +29,8 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | 2a · Suppliers, search, settings (0.10.0) | Supplier role and authorised multi-distributor offers (DEC-10, DEC-11); search (G-12 partly); admin settings screen (DEC-12). | **delivered** |
 | 2b · Fulfilment and availability (0.11.0) | Fulfilment and visit records, availability windows, service levels, control tower (G-03 partly, G-04; DEC-14–16). | **delivered** |
 | 3a · Partner onboarding (0.12.0) | Business profile, PAN/GSTIN, bank account, documents, verification, payout hold (G-06 partly; DEC-17, DEC-18). | **delivered** |
-| 3b · Tax and invoices | GST lines, invoices, credit notes, payout statements (G-05, needs O-3); inventory locations (G-13). | planned |
+| 3b · Tax and invoices (0.13.0) | GST rules, invoices, credit notes, commission invoices, payout statements (G-05 partly; DEC-19–21). | **delivered** (O-3 on the recommended default) |
+| 3c · Inventory locations | Stock by location with a reservations ledger (G-13). | planned |
 | 4 · Real money | Payment provider adapter and split settlement (G-07); payout files; reconciliation against provider reports. | planned, needs O-2 |
 
 ## Owner decisions still open
@@ -39,7 +40,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | O-1 | Mixed product and service cart? Multi-seller cart? | Separate checkouts, one seller per cart (DEC-9). |
 | O-8 | Supplier vs distributor model. | **Decided 5 Dec 2026** with the blueprint: DEC-10, DEC-11. |
 | O-2 | Payment aggregator with split settlement (Razorpay Route, Cashfree Easy Split, PayU, other)? | Simulator; provider-neutral model (DEC-8). |
-| O-3 | Which legal entity issues invoices (marketplace or seller), and for services? | None issued yet (G-05). |
+| O-3 | Which legal entity issues invoices (marketplace or seller), and for services? | Follow GST law per line (DEC-19); asked on 6 Dec 2026. |
 | O-4 | How service professionals are classified (employee, contractor, partner business). | Partner organisation per provider, as in 0.8.0. |
 | O-5 | Launch city and first categories. | Synthetic Bengaluru/Mysuru and seeded categories; all configurable. |
 | O-6 | SQLite or PostgreSQL for production. | SQLite with a practical path to PostgreSQL (DEC-3). |
@@ -52,4 +53,5 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | MW-1 | 0.9.0 | Stage 1 commerce foundation and COREI-style governance (G-01, G-02, G-03 partly, G-09, G-10, G-11). |
 | MW-3 | 0.11.0 | Stage 2b: fulfilment records, visit records, availability windows, service levels, control tower. |
 | MW-4 | 0.12.0 | Stage 3a: partner onboarding and verification, payout hold after a bank change. |
+| MW-5 | 0.13.0 | Stage 3b: GST rules, invoices, credit notes, commission invoices, payout statements. |
 | MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |
