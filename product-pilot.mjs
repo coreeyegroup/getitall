@@ -14,7 +14,7 @@ const holdDuration = 10 * 60 * 1000
 const cartKey = rows => createHash('sha256').update(JSON.stringify(rows.map(row => [row.id, row.quantity, row.price]))).digest('hex')
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
-export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment, partners, taxes, inventory }) {
+export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment, partners, taxes, inventory, gateways }) {
   // Fee for units of a committed line, at the rate fixed when the cart was reserved (DEC-5).
   const lineFee = (line, quantity) => feeFor(line.price, quantity, commission.rateOf('product_line', line.id))
   const pay = (order, to, options) => payments.transition('product_order', order.id, to, options)
@@ -177,6 +177,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       commission.snapshot('product_line', line, rates[index])
     })
     payments.open({ kind: 'product_order', id, city: first.city_id, amount: total, currency: first.currency, actor })
+    // The provider is chosen by city and the first line's category (one seller per cart, DEC-9).
+    gateways.start('product_order', id, { city: first.city_id, category: catalogue.categoryOfListing(first.id) })
     run('DELETE FROM product_cart WHERE customer_id=?', actor)
     event(actor, first.city_id, id, 'stock_held', 'Payment due within ten minutes')
     return id
@@ -216,7 +218,10 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     const outcome = late ? 'late_refunded' : 'paid'
     run('INSERT INTO product_payment_event VALUES (?,?,?,?,?)', fields.reference, order.id, amount, order.currency, outcome)
     run('UPDATE product_order SET state=? WHERE id=?', outcome, order.id)
-    if (!late) fulfilment.ensureOrder({ ...order, state: 'paid' })
+    if (!late) {
+      fulfilment.ensureOrder({ ...order, state: 'paid' })
+      gateways.afterCapture('product_order', order.id, { recipient: 'org:' + order.org_id, share: order.amount - order.fee })
+    }
     audit(actor, order, late ? 'late_payment_refunded' : 'payment_captured', fields.reference)
   }
 
@@ -301,7 +306,14 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       const amount = get(`SELECT coalesce(sum(CASE WHEN credit='seller_payable' THEN amount ELSE -amount END),0) AS net
         FROM product_journal WHERE order_id=? AND (credit='seller_payable' OR debit='seller_payable')`, order.id).net
       if (amount <= 0) fail(409, 'No remaining payable to settle.')
-      run("INSERT INTO product_payout VALUES (?,?,?,NULL,NULL,'proposed')", order.id, amount, actor)
+      // Statutory amounts are kept back from the payout and owed onward (DEC-25): TCS, TDS, s.9(5) GST.
+      const kept = taxes.withholding('product_order', order.id)
+      const withheld = kept.tcs + kept.tds + kept.gst_9_5
+      if (withheld >= amount) fail(409, 'Statutory amounts exceed the payable. Finance review required.')
+      post(order, 'withholding', 'seller_payable', 'tcs_payable', kept.tcs, 1)
+      post(order, 'withholding', 'seller_payable', 'tds_payable', kept.tds, 2)
+      post(order, 'withholding', 'seller_payable', 'gst_9_5_payable', kept.gst_9_5, 3)
+      run("INSERT INTO product_payout VALUES (?,?,?,NULL,NULL,'proposed')", order.id, amount - withheld, actor)
     } else if (action === 'approve_settlement') {
       if (payout?.state !== 'proposed') fail(409, 'No payout is awaiting approval.')
       if (payout.maker === actor) fail(403, 'A different finance actor must approve this payout.')
@@ -309,7 +321,10 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       if (hold) fail(409, hold)
       if (get("SELECT 1 FROM product_case WHERE order_id=? AND state='open'", order.id)) fail(409, 'Resolve open support cases before approving payout.')
       post(order, 'payout', 'seller_payable', 'simulated_clearing', payout.amount)
-      run("UPDATE product_payout SET state='submitted',checker=?,provider_ref=? WHERE order_id=?", actor, 'demo-' + randomUUID(), order.id)
+      const reference = 'demo-' + randomUUID()
+      run("UPDATE product_payout SET state='submitted',checker=?,provider_ref=? WHERE order_id=?", actor, reference, order.id)
+      gateways.instruct('product_order', order.id, { recipient: 'org:' + order.org_id, amount: payout.amount,
+        withheld: taxes.withholding('product_order', order.id), reference, actor })
     } else if (action === 'match_settlement') {
       if (!payout || !['submitted','mismatch'].includes(payout.state)) fail(409, 'No submitted payout to reconcile.')
       const reference = checkedText(fields.reference, 100)
@@ -390,9 +405,25 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     return '/product-orders/' + order.id
   }
 
+  // A provider's verified webhook (gateways.mjs), inside its transaction: the same capture or failure an operator
+  // would record, with no person as actor, followed by the same follow-ups as a command.
+  function providerPayment(id, fields, failed) {
+    const order = get('SELECT * FROM product_order WHERE id=?', id)
+    if (!order) return
+    simulatePayment(null, order, failed ? 'fail_payment' : 'capture_payment', fields)
+    inventory.syncOrder(id)
+    taxes.sync('product_order', id)
+    gateways.sync('product_order', id)
+  }
+
   return {
     expire,
     cart: currentCart,
+    providerCapture: (id, fields) => providerPayment(id, fields, false),
+    providerFailure: (id, fields) => {
+      const order = get('SELECT * FROM product_order WHERE id=?', id)
+      if (order?.state === 'held' && order.hold_until > now()) providerPayment(id, fields, true)
+    },
     command(actor, { commandId, csrf, ...fields }) {
       if (!idPattern.test(commandId ?? '')) fail(400, 'Product command reference is invalid.')
       const hash = createHash('sha256').update(JSON.stringify(Object.entries(fields).sort())).digest('hex')
@@ -409,6 +440,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
         if (order) {
           inventory.syncOrder(order)
           taxes.sync('product_order', order)
+          gateways.sync('product_order', order)
         } else if (fields.action === 'edit_product') inventory.sync(fields.listing, { actor, note: 'Stock changed on the listing' })
         else if (fields.org) inventory.syncOrg(fields.org)
         run('INSERT INTO product_command VALUES (?,?,?,?)', actor, commandId, hash, location)

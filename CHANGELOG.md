@@ -4,6 +4,45 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.15.0] · 2026-12-06 · Agent: Claude
+- Stage 4 · Real payments, sandbox (MW-7). Gap G-07 partly closed. Owner decision O-2 answered on 6 Dec 2026: build
+  every option and keep them all open (DEC-23). Still sandbox only: no live keys, no network calls.
+  - **Every provider behind one contract (DEC-23).** Razorpay Route, Cashfree Easy Split, PayU Split Payments, Juspay
+    (orchestration across gateways), a self-managed nodal or escrow bank account, and the existing simulator. Each
+    declares what it can do (split at order, split after payment, hold and release, reversals, methods) and how its
+    webhooks are checked. Request and webhook shapes follow each provider's public documentation; they are modelled,
+    not certified.
+  - **Routing per city and category.** Platform admins open `/payments-setup` (link "Payment providers") and set an
+    ordered provider list for any city, any category, or both. The most specific route wins; a new route replaces the
+    old one for that scope and the history is kept. With no route, the simulator is used as before.
+  - **Safe failover (DEC-24).** A definite refusal moves to the next provider at once. No answer leaves the attempt
+    "unknown" and nothing else is tried until an operator records what the provider confirmed, so a customer is
+    never charged twice. Sandbox switches make a provider refuse or time out, to rehearse both.
+  - **Signed, idempotent webhooks.** `POST /api/v1/payment-webhook/<provider>` checks each provider's own signature on
+    the raw body (Razorpay HMAC-SHA256, Cashfree timestamp + body, PayU SHA-512 reverse hash, Juspay Basic auth, bank
+    HMAC), records each provider event once, matches it to the payment and checks the amount, then records the
+    capture or failure exactly as an operator would. Secrets come from `GETITALL_<PROVIDER>_WEBHOOK_SECRET`; without
+    one the sandbox derives its own. Admins and operators can send a signed test webhook from the page.
+  - **Split settlement with statutory amounts kept back (DEC-25).** Payouts are now net of GST TCS, income-tax TDS and
+    the s.9(5) GST the platform owes (DEC-21 said stage 4 must do this). Each approved payout becomes a split
+    instruction in the provider's own terms. Routes can send the partner's share at capture (held until the
+    maker-checker approval) or after delivery. Payout statements show the amounts kept back.
+  - **Daily reconciliation.** Finance pastes a provider's daily report (`kind,reference,amount,fee,fee_tax`). Every
+    capture, refund and transfer is compared with our records, fees are totalled, and each difference is recorded
+    as a break (missing at the provider, unexpected at the provider, amounts differ). Nothing is corrected
+    automatically. The page shows the sandbox report for each provider.
+- Migration 015 (additive). Payment, journals and payouts keep their shape, so 0.14.0 still runs after a rollback.
+- Tests: 61 (57 existing pass, 3 of them updated because payouts are now net of TDS and s.9(5) GST; 4 new in
+  `gateways.test.mjs`).
+- Verified: full suite; release check; browser smoke of `/payments-setup`; rollback 0.15.0 → 0.14.0 → 0.15.0.
+- Not verified: any provider's real sandbox or production API; a public webhook ingress (webhooks need direct
+  access like every private route); Ubuntu install. Juspay's Basic auth does not sign the body, so live use must
+  confirm each Juspay event with its order status API. The nodal or escrow option needs RBI payment-aggregator
+  authorisation or a bank escrow arrangement and legal sign-off. TCS, TDS and s.9(5) rates and bases need a
+  chartered accountant's review. Legacy (pre-0.9) sales are not routed or withheld.
+- Next: 0.16.0 invoice models selectable in settings (O-3: GST law per line, platform as the sellers' agent,
+  platform buys and resells); refunds through the provider; settlement-break resolution workflow.
+
 ## [0.14.0] · 2026-12-06 · Agent: Claude
 - Stage 3c · Stock locations and a stock ledger (MW-6). Gap G-13 partly closed.
   - **Locations (DEC-22).** Distributors open `/inventory` (link "Stock and locations") to add shops, warehouses or

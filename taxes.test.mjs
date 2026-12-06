@@ -143,8 +143,9 @@ test('goods: the distributor invoices at first shipment, credits returns, and th
   assert.equal(overview.statements.length, 1)
   const statement = await result(seller('/payout-statement/' + overview.statements[0].id))
   assert.equal(statement.number, `PST/${fy}/000001`)
-  assert.deepEqual([statement.sales, statement.refunds, statement.commission, statement.payout], [329700, 89900, 23980, 215820])
-  assert.equal(statement.sales - statement.refunds - statement.commission, statement.payout, 'the statement adds up to the payout')
+  assert.deepEqual([statement.sales, statement.refunds, statement.commission, statement.payout], [329700, 89900, 23980, 215617])
+  assert.equal(statement.sales - statement.refunds - statement.commission - statement.tcs - statement.tds - statement.eco_gst, statement.payout,
+    'the statement adds up to the payout, with statutory amounts kept back (0.15.0, DEC-25)')
   assert.equal(statement.tcs, 0, 'no TCS for a supplier not known to be GST-registered')
   assert.equal(statement.tds, 203, '0.1% of taxable value net of returns (203,221 paise)')
   assert.equal(statement.commissionInvoice.number, `COM/${fy}/000001`)
@@ -292,5 +293,5 @@ test('review fixes: unit-by-unit returns reverse the line exactly; extras paid i
   const row = (await result(maker('/tax'))).statements.find(item => item.subject_kind === 'service_booking')
   const statement = await result(maker('/payout-statement/' + row.id))
   assert.equal(statement.sales, 131700)
-  assert.equal(statement.sales - statement.refunds - statement.commission, statement.payout)
+  assert.equal(statement.sales - statement.refunds - statement.commission - statement.tcs - statement.tds - statement.eco_gst, statement.payout)
 })

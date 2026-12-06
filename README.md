@@ -6,6 +6,14 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Stage 4 real payments, sandbox (0.15.0)
+
+Razorpay Route, Cashfree Easy Split, PayU Split Payments, Juspay, a nodal or escrow bank account and the simulator all
+sit behind one contract. Platform admins choose providers per city and category at `/payments-setup` (link "Payment
+providers"), with ordered failover; signed provider webhooks capture payments once; payouts are net of TCS, TDS and
+s.9(5) GST and become split instructions; finance reconciles each provider's daily report. Decisions DEC-23 to
+DEC-25. No live keys: each adapter must be checked in its provider's sandbox before live use.
+
 ## Stage 3c stock locations (0.14.0)
 
 Distributors keep stock at one or more locations per city (`/inventory`, link "Stock and locations"): receive,

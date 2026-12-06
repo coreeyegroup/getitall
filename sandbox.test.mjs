@@ -188,7 +188,7 @@ test('snapshot and restore to a separate database preserve an in-flight order an
   const restored = join(directory, 'restored.sqlite')
   for (const [mode, from, to] of [['snapshot', dbPath, snapshot], ['restore', snapshot, restored]]) {
     const receipt = JSON.parse(execFileSync(process.execPath, ['backup.mjs', mode, from, to], { encoding: 'utf8' }))
-    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, payments: 1, migrations: 14, managed_cities: 1 })
+    assert.deepEqual(receipt, { mode, integrity: 'ok', sales: 1, audit: 1, journal: 1, product_orders: 0, service_bookings: 0, payments: 1, migrations: 15, managed_cities: 1 })
   }
   const duplicate = spawnSync(process.execPath, ['backup.mjs', 'restore', snapshot, restored], { encoding: 'utf8' })
   assert.equal(duplicate.status, 1)
@@ -267,9 +267,11 @@ test('HTML forms carry both journeys through customer and staff handoffs', async
   await pilotForm(staff, product, 'prepare_settlement')
   await signIn(staff, 'finance-review')
   await pilotForm(staff, product, 'approve_settlement')
-  const expected = (await staff(product)).html.match(/Expected report: (demo-[a-f0-9-]+) ·/)
+  const expected = (await staff(product)).html.match(/Expected report: (demo-[a-f0-9-]+) · .*?\((\d+) paise\)/)
   assert.ok(expected)
-  await pilotForm(staff, product, 'match_settlement', { reference: expected[1], amount: '134910', currency: 'INR' })
+  // 149,900 less 10% commission (134,910) less TDS kept back (DEC-25).
+  assert.equal(Number(expected[2]), 134910 - 127)
+  await pilotForm(staff, product, 'match_settlement', { reference: expected[1], amount: expected[2], currency: 'INR' })
   assert.match((await customer(product)).html, /reconciled/)
   const service = await checkout('setup', 'Book with simulated payment')
   assert.match((await customer(service)).html, /Awaiting assignment/)
@@ -302,9 +304,11 @@ test('HTML forms carry both journeys through customer and staff handoffs', async
   await serviceForm(staff, booking, 'prepare_payout')
   await signIn(staff, 'finance-review')
   await serviceForm(staff, booking, 'approve_payout')
-  const serviceReport = (await staff(booking)).html.match(/Expected report: (service-[a-f0-9-]+)/)
+  const serviceReport = (await staff(booking)).html.match(/Expected report: (service-[a-f0-9-]+) · (\d+) paise/)
   assert.ok(serviceReport)
-  await serviceForm(staff, booking, 'reconcile_payout', { reference: serviceReport[1], amount: '107910', currency: 'INR' })
+  // 119,900 less 10% commission (107,910) less what is kept back (DEC-25).
+  assert.ok(Number(serviceReport[2]) < 107910)
+  await serviceForm(staff, booking, 'reconcile_payout', { reference: serviceReport[1], amount: serviceReport[2], currency: 'INR' })
   assert.match((await customer(booking)).html, /reconciled/)
 })
 
@@ -554,7 +558,8 @@ test('product pilot: split delivery, selected-line refund, support, payout misma
   await result(productCommand(maker, 'approve_settlement', { order }), 403)
   await result(productCommand(checker, 'approve_settlement', { order }))
   let record = await result(maker(location))
-  assert.equal(record.payout.amount, (149900 + 89900) * 0.9)
+  // Net of 10% commission, less income-tax TDS kept back at 0.1% of taxable value (DEC-25): 215,820 − 203.
+  assert.equal(record.payout.amount, (149900 + 89900) * 0.9 - 203)
   const reference = record.payout.provider_ref
   await result(productCommand(maker, 'match_settlement', { order, reference, amount: '1', currency: 'INR' }))
   assert.equal((await result(maker(location))).payout.state, 'mismatch')
@@ -673,7 +678,9 @@ test('service pilot: competition, reschedule, provider reassignment, and safe se
   await result(serviceCommand(maker, 'approve_payout', { booking }), 403)
   await result(serviceCommand(checker, 'approve_payout', { booking }))
   const { payout } = await result(maker(location))
-  assert.equal(payout.amount, 116910)
+  // 129,900 net of commission (116,910), less what is kept back (DEC-25): the s.9(5) GST the platform owes on home
+  // cleaning it invoiced, and 0.1% TDS.
+  assert.equal(payout.amount, 116910 - 19925)
   const report = { booking, reference: payout.reference, currency: 'INR', amount: String(payout.amount) }
   await result(serviceCommand(maker, 'reconcile_payout', { ...report, amount: '11' }))
   await result(serviceCommand(maker, 'reconcile_payout', report))

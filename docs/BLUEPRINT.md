@@ -78,7 +78,7 @@ storage, metrics and log search. Excluded by rule: Docker, Kubernetes, Kafka, Re
 ## Money, tax and compliance
 
 Core Eye should never hold customer money itself: a licensed aggregator with split settlement pays partners directly
-(O-2). Flags to confirm with a chartered accountant and a lawyer before launch: GST on goods (distributor as seller of
+(O-2, decided: every provider stays selectable, DEC-23; a self-managed escrow needs RBI authorisation). Flags to confirm with a chartered accountant and a lawyer before launch: GST on goods (distributor as seller of
 record), GST TCS as e-commerce operator, section 194-O TDS, GST on certain marketplace services, Consumer Protection
 (E-Commerce) Rules 2020, DPDP Act 2023, RBI payment aggregator rules, gig-worker social security, category licences.
 
@@ -101,7 +101,7 @@ record), GST TCS as e-commerce operator, section 194-O TDS, GST on certain marke
 | 3a · Partner onboarding | 0.12.0 | Self-onboarding with KYC, bank account and documents; operator verification; payout hold after a bank change | done |
 | 3b · Tax and invoices | 0.13.0 | GST rules, invoices, credit notes, commission invoices, payout statements (O-3 on the recommended default) | done |
 | 3c · Inventory locations | 0.14.0 | Stock by location, append-only stock ledger, promised units, ship from a location (G-13 partly) | done |
-| 4 · Real payments | — | Provider adapter, split settlement, idempotent webhooks, daily reconciliation | planned |
+| 4 · Real payments | 0.15.0 | Every provider behind one contract (DEC-23), routing and safe failover, signed idempotent webhooks, split settlement with withholding, daily reconciliation | done in sandbox |
 | Pilot gate | — | Full pilot-day drills; CA and lawyer sign-off | owner |
 
 Stage 2 acceptance: two distributors offer the same supplier SKU in one city (0.10.0); search finds a product by name,

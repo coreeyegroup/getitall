@@ -57,6 +57,12 @@ export function taxPages({ escape, form, money, date }) {
 
   function statement(row) {
     const m = value => money(value, row.currency)
+    // From 0.15.0 the statutory amounts are kept back from the payout (DEC-25); earlier payouts only computed them.
+    const statutoryTotal = row.tcs + row.tds + row.eco_gst
+    const deducted = statutoryTotal > 0 && row.sales - row.refunds - row.commission - row.payout === statutoryTotal
+    const statutory = sign => `<tr><th>GST TCS collected by the platform (s.52)</th><td>${sign}${m(row.tcs)}</td></tr>
+        <tr><th>Income-tax TDS (s.194-O)</th><td>${sign}${m(row.tds)}</td></tr>
+        <tr><th>GST the platform pays on these services (s.9(5))</th><td>${sign}${m(row.eco_gst)}</td></tr>`
     return `<dl><dt>Number</dt><dd>${escape(row.number)}</dd><dt>Date</dt><dd>${date(row.issued_ms)}</dd>
       <dt>Partner</dt><dd>${escape(row.partner.name)}${row.partner.gstin ? ' · GSTIN ' + escape(row.partner.gstin) : ''}</dd>
       <dt>For</dt><dd><a href="/${row.subject_kind === 'product_order' ? 'product-orders' : 'service-bookings'}/${escape(row.subject_id)}">${row.subject_kind === 'product_order' ? 'Product order' : 'Service booking'}</a></dd></dl>
@@ -64,13 +70,11 @@ export function taxPages({ escape, form, money, date }) {
         <tr><th>Customer paid (invoices)</th><td>${m(row.sales)}</td></tr>
         <tr><th>Refunded (credit notes)</th><td>−${m(row.refunds)}</td></tr>
         <tr><th>Marketplace commission (incl. GST)</th><td>−${m(row.commission)}${row.commissionInvoice ? ` · <a href="/tax-document/${escape(row.commissionInvoice.id)}">${escape(row.commissionInvoice.number)}</a>` : ''}</td></tr>
+        ${deducted ? statutory('−') : ''}
         <tr><th>Paid out</th><td><strong>${m(row.payout)}</strong></td></tr></tbody></table></div>
-      <h2>Statutory amounts (computed, not yet deducted in the sandbox)</h2>
-      <div class="table"><table><tbody>
-        <tr><th>GST TCS collected by the platform (s.52)</th><td>${m(row.tcs)}</td></tr>
-        <tr><th>Income-tax TDS (s.194-O)</th><td>${m(row.tds)}</td></tr>
-        <tr><th>GST the platform pays on these services (s.9(5))</th><td>${m(row.eco_gst)}</td></tr></tbody></table></div>
-      <p class="status">With real payments these are withheld from the payout and reported to the partner for credit.</p>`
+      ${deducted ? '<p class="status">TCS and TDS were kept back from this payout and are reported to the partner for credit; s.9(5) GST is the platform\'s to pay.</p>'
+        : `<h2>Statutory amounts (computed, not deducted: this payout was prepared before 0.15.0)</h2>
+      <div class="table"><table><tbody>${statutory('')}</tbody></table></div>`}`
   }
 
   function overview(record) {

@@ -15,7 +15,7 @@
  *   (10000 + rate)); tax = gross − taxable; intra-state CGST = floor(tax / 2), SGST = tax − CGST; otherwise IGST = tax.
  * Must never: edit or delete an issued document (a credit note corrects it); reuse or skip a number; use floating
  *   point for money; issue an invoice before goods ship or a service is done; credit more than was refunded; change a
- *   payout amount (statutory amounts are computed only, DEC-21); show a document to someone outside its parties,
+ *   payout amount (the pilots keep statutory amounts back when they prepare it, using withholding(), DEC-25); show a document to someone outside its parties,
  *   their city's operations and finance, or platform admins.
  * Dependencies: store helpers, catalogue.mjs (category lineage). Consumers: store.mjs, product-pilot.mjs,
  *   service-pilot.mjs (sync inside their transactions), settings.mjs (rule and profile commands), app.mjs.
@@ -265,6 +265,23 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
     }
   }
 
+  // What the platform keeps back from a partner's payout for one order or booking (DEC-25, stage 4): GST TCS (s.52)
+  // on a registered partner's net taxable supplies, income-tax TDS (s.194-O) on net taxable value, and the GST the
+  // platform itself owes on s.9(5) services it invoiced. Computed from issued documents, so it matches the statement.
+  function withholding(kind, id) {
+    const subject = get(`SELECT org_id FROM ${kind === 'product_order' ? 'product_order' : 'service_booking'} WHERE id=?`, id)
+    if (!subject) return { tcs: 0, tds: 0, gst_9_5: 0 }
+    const docs = all('SELECT * FROM tax_document WHERE subject_kind=? AND subject_id=? AND kind IN (\'tax_invoice\',\'bill_of_supply\',\'credit_note\')', kind, id)
+    const signed = (doc, value) => doc.kind === 'credit_note' ? -value : value
+    const sum = (filter, value) => docs.filter(filter).reduce((total, doc) => total + signed(doc, value(doc)), 0)
+    const p = profile()
+    const partner = partyOf(subject.org_id)
+    const partnerTaxed = doc => doc.issuer === 'org:' + subject.org_id && (doc.cgst + doc.sgst + doc.igst > 0 || doc.kind === 'tax_invoice')
+    const tcsBase = partner.registered ? Math.max(0, sum(partnerTaxed, doc => doc.taxable)) : 0
+    return { tcs: percentOf(tcsBase, p.tcs_bps), tds: percentOf(Math.max(0, sum(() => true, doc => doc.taxable)), p.tds_bps),
+      gst_9_5: Math.max(0, sum(doc => doc.issuer === 'platform', doc => doc.cgst + doc.sgst + doc.igst)) }
+  }
+
   // A payout gets one statement, with the platform's commission invoice to the partner (DEC-21).
   function syncPayout(kind, id) {
     if (get('SELECT 1 FROM payout_statement WHERE subject_kind=? AND subject_id=?', kind, id)) return
@@ -290,13 +307,11 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
         lines: [{ description: 'Marketplace commission', hsn_sac: p.commission_sac, quantity: 1, rate_bps: p.commission_gst_bps, gross: commission,
           source_kind: kind, source_id: id }] })
     }
-    const partnerTaxed = doc => doc.issuer === 'org:' + subject.org_id && (doc.cgst + doc.sgst + doc.igst > 0 || doc.kind === 'tax_invoice')
-    const tcsBase = partner.registered ? Math.max(0, sum(partnerTaxed, doc => doc.taxable)) : 0
+    const kept = withholding(kind, id)
     const { number } = nextNumber('platform', 'payout_statement', now())
     run('INSERT INTO payout_statement VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', randomUUID(), number, kind, id, subject.org_id, subject.city_id,
       subject.currency, sum(doc => doc.kind !== 'credit_note', doc => doc.total), -sum(doc => doc.kind === 'credit_note', doc => doc.total),
-      commission, commissionDocument, payout.amount, percentOf(tcsBase, p.tcs_bps), percentOf(Math.max(0, sum(() => true, doc => doc.taxable)), p.tds_bps),
-      Math.max(0, sum(doc => doc.issuer === 'platform', doc => doc.cgst + doc.sgst + doc.igst)), now())
+      commission, commissionDocument, payout.amount, kept.tcs, kept.tds, kept.gst_9_5, now())
     event(null, 'statement', number, { kind, id, commission, payout: payout.amount })
   }
 
@@ -420,5 +435,5 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
         effective: ruleFor(category.id) })) }
   }
 
-  return { ruleFor, profile, sync, backfill, actions, document, forSubject, statement, overview, settingsView }
+  return { ruleFor, profile, sync, backfill, withholding, actions, document, forSubject, statement, overview, settingsView }
 }
