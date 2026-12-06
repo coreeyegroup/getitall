@@ -6,6 +6,12 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Rebuild (0.17.0)
+
+GETITALL is being re-architected from scratch: [requirements](docs/rebuild/REQUIREMENTS.md),
+[build blueprint](docs/rebuild/BLUEPRINT.md) and [build process](docs/rebuild/BUILD_PROCESS.md). The 0.16 build
+below keeps running until the new application replaces it (DEC-27).
+
 ## Invoice models (0.16.0)
 
 Platform settings › GST and invoicing › Invoice model chooses, per city and category, who invoices the customer: GST

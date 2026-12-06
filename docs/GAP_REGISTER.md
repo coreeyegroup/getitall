@@ -57,4 +57,5 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | MW-6 | 0.14.0 | Stage 3c: stock locations, stock ledger, ship from a location. |
 | MW-8 | 0.16.0 | Invoice models selectable per city and category: GST law per line, platform as agent, platform as reseller. |
 | MW-7 | 0.15.0 | Stage 4: every payment provider behind one contract, routing, failover, webhooks, split settlement, reconciliation. |
+| MW-9 | 0.17.0 | Rebuild opened: requirements, blueprint, multi-AI build process, CODEOWNERS, templates, release tags (DEC-27). |
 | MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |

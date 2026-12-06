@@ -1,0 +1,5 @@
+# Template (finalised in Build Phase 0). Replace the domains with yours; Caddy gets HTTPS certificates itself.
+shop.example.com, console.example.com, partners.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+}

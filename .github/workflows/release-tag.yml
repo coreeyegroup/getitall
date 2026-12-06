@@ -1,0 +1,26 @@
+# Tag every release merged to main as v<VERSION> (AGENTS.md): every agent and person can see which commit carries
+# which version, and two agents cannot silently ship the same version twice. Copied from COREI-OS-MINI.
+name: Release tag
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag v<VERSION> if new
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          if git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
+            echo "v${version} already tagged at $(git rev-list -n1 "v${version}")"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v${version}" -m "Release ${version} (see CHANGELOG.md)" "${GITHUB_SHA}"
+          git push origin "v${version}"

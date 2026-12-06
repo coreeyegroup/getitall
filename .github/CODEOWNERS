@@ -1,0 +1,9 @@
+# Changes in these areas need the owner's review, whichever agent or person wrote them (AGENTS.md section 3).
+/modules/payments/      @coreeyegroup
+/modules/finance/       @coreeyegroup
+/modules/identity/      @coreeyegroup
+/packages/permissions/  @coreeyegroup
+/db/migrations/         @coreeyegroup
+/scripts/               @coreeyegroup
+/.github/               @coreeyegroup
+/AGENTS.md              @coreeyegroup

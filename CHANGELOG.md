@@ -4,6 +4,25 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.17.0] · 2026-12-06 · Agent: Claude
+- Rebuild opened: requirements, build blueprint and the multi-AI build process are in `docs/rebuild/` (DEC-27, MW-9).
+  The 0.16 code keeps running unchanged on the server until Build Phase 0 delivers the new application; nothing a
+  customer, partner or operator sees changes in this release.
+  - **One rulebook for every AI tool.** `AGENTS.md` rewritten for the rebuild, with a transition section; `CLAUDE.md`,
+    `GEMINI.md`, `.github/copilot-instructions.md` and `.cursor/rules/getitall.mdc` point to it. Work is claimed on a
+    GitHub issue (`claimed:<agent>`) before branching.
+  - **GitHub enforcement.** `.github/CODEOWNERS` (owner review for payments, finance, identity, permissions,
+    migrations, scripts, CI); new pull request and work-item templates; `release-tag.yml` tags every merge
+    `v<VERSION>`, as in COREI-OS-MINI.
+  - **Templates for Phase 0** in `docs/rebuild/templates/`: new CI, release check, deploy and rollback scripts,
+    systemd units, Caddyfile; first server setup in `docs/rebuild/SERVER_SETUP.md`.
+- Verified: legacy test suite and `node ops/release-check.mjs --base origin/main`; the new release check against a
+  scratch repository (OK for a correct branch, six problems found on a broken one); `bash -n` on the deploy scripts.
+- Not verified: the new deploy and rollback scripts on a server (they need the Phase 0 application); tag `v0.16.0`
+  could not be pushed from the build environment and is created by the owner (see the pull request).
+- Next: owner turns on branch protection and creates the labels; Build Phase 0 (decisions D-6 to D-9, data model,
+  design system, repository skeleton, CI and deploy in place).
+
 ## [0.16.0] · 2026-12-06 · Agent: Claude
 - Invoice models selectable in settings (MW-8). Owner decision O-3 answered on 6 Dec 2026: build every option and keep
   them all open (DEC-26). Gap G-05 stays partly closed.
