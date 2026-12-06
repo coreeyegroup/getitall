@@ -22,7 +22,7 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     documents. Documents print from the browser.
 - Migration 013 (additive). Startup issues any missing documents, so orders an older release ships after a rollback
   are invoiced at the next start.
-- Tests: 53 (50 existing pass; ledger and backup expect 13 migrations; 3 new in `taxes.test.mjs`).
+- Tests: 54 (50 existing pass; ledger and backup expect 13 migrations; 4 new in `taxes.test.mjs`, one for the review fixes: credit notes reverse a line exactly across unit-by-unit returns, and extras paid in a rework visit get a supplementary invoice).
 - Verified: full suite; browser smoke (customer opens the invoice from the order page; admin changes a tax rule); one
   database 0.13.0 → 0.12.0 (order shipped there) → 0.13.0 issues the invoice once, and not again on the next start.
 - Not verified: Ubuntu install; phone layout and printing; codes, rates and layouts by a chartered accountant.

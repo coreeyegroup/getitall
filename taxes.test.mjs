@@ -233,3 +233,64 @@ test('services: platform invoices s.9(5) work for an unregistered provider; a re
   assert.ok(issues.some(item => item.flags.includes('platform_gstin_missing')))
   await result(trust('/tax'))
 })
+
+test('review fixes: unit-by-unit returns reverse the line exactly; extras paid in a rework get a supplementary invoice', async t => {
+  const { login } = await fixture(t)
+  const [customer, operator, seller, provider, maker, checker] = await Promise.all([
+    login('customer'), login('operator'), login('seller'), login('provider'), login('finance'), login('finance-review')])
+
+  // Two tool kits on one line, returned one at a time: the two credit notes add up to the invoice line to the paisa.
+  await result(product(customer, 'cart_item', { listing: 'tools', quantity: '2' }))
+  const { quote } = await result(customer('/cart'))
+  const { location } = await result(product(customer, 'hold_cart', { quote, zone: 'Indiranagar', key: randomUUID() }))
+  const order = location.split('/').at(-1)
+  const { lines, order: purchase } = await result(customer(location))
+  const line = lines[0].id
+  await result(product(operator, 'capture_payment', { order, amount: String(purchase.amount), currency: 'INR', reference: randomUUID() }))
+  await result(product(seller, 'ship_product', { order, line, quantity: '2', reference: 'UNIT-RETURNS' }))
+  const shipment = (await result(seller(location))).lines[0].shipments[0]
+  await result(product(seller, 'deliver_product', { order, line, reference: shipment.id }))
+  for (let round = 0; round < 2; round += 1) {
+    await result(product(customer, 'request_return', { order, line, quantity: '1', note: 'Synthetic return ' + round }))
+    const item = (await result(seller(location))).lines[0].returns.find(entry => entry.state === 'requested')
+    await result(product(seller, 'inspect_return', { order, line, reference: item.id, decision: 'restock' }))
+    await result(product(maker, 'refund_return', { order, line, reference: item.id }))
+  }
+  const docs = await Promise.all((await result(customer(location))).documents.map(doc => result(customer('/tax-document/' + doc.id))))
+  const invoice = docs.find(doc => doc.kind === 'tax_invoice')
+  const credits = docs.filter(doc => doc.kind === 'credit_note')
+  assert.equal(credits.length, 2)
+  for (const head of ['taxable', 'cgst', 'sgst', 'igst', 'total']) {
+    assert.equal(credits.reduce((total, doc) => total + doc[head], 0), invoice[head], head + ' fully reversed')
+  }
+
+  // A rework visit with an extra: the extra gets its own invoice, and the statement still adds up to the payout.
+  const booked = await result(service(customer, 'reserve', { slot: 'pilot-cleaning-a', zone: 'Indiranagar', amount: '119900' }))
+  const booking = booked.location.split('/').at(-1)
+  await result(service(operator, 'capture_payment', { booking, reference: randomUUID(), amount: '119900', currency: 'INR' }))
+  await result(service(operator, 'assign', { booking }))
+  for (const action of ['accept', 'arrive']) await result(service(provider, action, { booking }))
+  await result(service(provider, 'complete', { booking, note: 'First visit' }))
+  await result(service(customer, 'support', { booking, note: 'Synthetic: job incomplete' }))
+  await result(service(customer, 'accept_rework_slot', { booking, slot: 'pilot-cleaning-c' }))
+  await result(service(operator, 'rework', { booking, slot: 'pilot-cleaning-c' }))
+  await result(service(operator, 'assign', { booking }))
+  for (const action of ['accept', 'arrive']) await result(service(provider, action, { booking }))
+  await result(service(provider, 'quote_extra', { booking, amount: '11800', note: 'Synthetic part' }))
+  const { extras } = await result(customer(booked.location))
+  await result(service(customer, 'decide_extra', { booking, extra: extras[0].id, decision: 'accepted' }))
+  await result(service(operator, 'capture_payment', { booking, extra: extras[0].id, amount: '11800', reference: randomUUID(), currency: 'INR' }))
+  await result(service(provider, 'complete', { booking, note: 'Rework done' }))
+  const invoices = (await result(customer(booked.location))).documents.filter(doc => doc.kind === 'tax_invoice')
+  assert.deepEqual(invoices.map(doc => doc.total), [119900, 11800])
+  const supplement = await result(customer('/tax-document/' + invoices[1].id))
+  assert.deepEqual([supplement.reason, supplement.lines[0].source_kind, supplement.taxable], ['Supplementary invoice for extras', 'service_extra', 10000])
+  const { issues } = await result(operator(booked.location))
+  for (const issue of issues.filter(item => item.state === 'open')) await result(service(operator, 'resolve_issue', { booking, issue: issue.id, note: 'Reworked' }))
+  await result(service(maker, 'prepare_payout', { booking }))
+  await result(service(checker, 'approve_payout', { booking }))
+  const row = (await result(maker('/tax'))).statements.find(item => item.subject_kind === 'service_booking')
+  const statement = await result(maker('/payout-statement/' + row.id))
+  assert.equal(statement.sales, 131700)
+  assert.equal(statement.sales - statement.refunds - statement.commission, statement.payout)
+})

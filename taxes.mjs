@@ -90,6 +90,8 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
     const { fy, number } = nextNumber(issuer, kind, at)
     const id = randomUUID()
     const computed = lines.map((line, index) => {
+      // A credit line may carry amounts allocated from its original line (creditFor), so reversals add up exactly.
+      if (line.fixed) return { ...line, line: index + 1, rate_bps: charge ? line.rate_bps : 0, ...line.fixed, total: line.gross }
       const { taxable, tax } = splitInclusive(line.gross, charge ? line.rate_bps : 0)
       return { ...line, line: index + 1, rate_bps: charge ? line.rate_bps : 0, taxable, ...splitHeads(tax, intra), total: line.gross }
     })
@@ -107,50 +109,96 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
     return id
   }
 
-  const invoiceOf = (kind, id) => get("SELECT * FROM tax_document WHERE subject_kind=? AND subject_id=? AND kind IN ('tax_invoice','bill_of_supply')", kind, id)
-  const credited = invoice => get("SELECT coalesce(sum(total),0) AS total FROM tax_document WHERE original_id=?", invoice.id).total
+  // A subject may have several invoices: the first, plus supplements for extras paid later (never an edit).
+  const invoicesOf = (kind, id) => all("SELECT * FROM tax_document WHERE subject_kind=? AND subject_id=? AND kind IN ('tax_invoice','bill_of_supply') ORDER BY issued_ms, number", kind, id)
   const refunded = (kind, id) => get('SELECT coalesce(sum(refunded),0) AS total FROM payment WHERE subject_kind=? AND subject_id=?', kind, id).total
+  // Which original line a credit line reverses: a return names its order line; other refunds name the line's source.
+  const originOf = line => line.source_kind === 'product_return'
+    ? get('SELECT line_id FROM product_return WHERE id=?', line.source_id)?.line_id : line.source_id
+  const HEADS = ['taxable', 'cgst', 'sgst', 'igst']
+
+  // Credit `gross` against one original line. The last credit takes exactly what is left of the line's taxable value
+  // and each tax head, so a full reversal matches the invoice to the paisa; earlier credits are capped by what is left.
+  function creditFor(base, used, gross, intra) {
+    const left = Object.fromEntries([...HEADS, 'total'].map(key => [key, base[key] - used[key]]))
+    if (gross >= left.total) return { gross: left.total, fixed: Object.fromEntries(HEADS.map(key => [key, left[key]])) }
+    const { taxable, tax } = splitInclusive(gross, base.rate_bps)
+    const heads = splitHeads(tax, intra)
+    const fixed = { taxable: Math.min(taxable, left.taxable), cgst: Math.min(heads.cgst, left.cgst), sgst: Math.min(heads.sgst, left.sgst), igst: Math.min(heads.igst, left.igst) }
+    fixed.taxable = gross - fixed.cgst - fixed.sgst - fixed.igst
+    return { gross, fixed }
+  }
 
   // Credit whatever was refunded after invoicing and is not yet credited: first named returns (by line), then the
-  // rest spread over the invoice lines in proportion to their value (largest remainder), never more than invoiced.
-  function creditRefunds(invoice, namedReturns = []) {
-    let open = Math.min(refunded(invoice.subject_kind, invoice.subject_id), invoice.total) - credited(invoice)
+  // rest spread over every invoiced line in proportion to what is still uncredited (largest remainder). One credit
+  // note per original invoice; never more than was refunded or invoiced.
+  function creditRefunds(kind, id, namedReturns = []) {
+    const invoices = invoicesOf(kind, id)
+    if (!invoices.length) return
+    const credits = all('SELECT l.*, d.original_id FROM tax_document_line l JOIN tax_document d ON d.id=l.document_id WHERE d.subject_kind=? AND d.subject_id=? AND d.kind=\'credit_note\'', kind, id)
+    const invoiced = invoices.reduce((total, doc) => total + doc.total, 0)
+    let open = Math.min(refunded(kind, id), invoiced) - credits.reduce((total, line) => total + line.total, 0)
     if (open <= 0) return
-    const original = all('SELECT * FROM tax_document_line WHERE document_id=? ORDER BY line', invoice.id)
-    const lines = []
+    const lines = invoices.flatMap(doc => all('SELECT * FROM tax_document_line WHERE document_id=? ORDER BY line', doc.id).map(line => ({ ...line, doc })))
+    const used = new Map(lines.map(line => [line.document_id + ':' + line.line, Object.fromEntries([...HEADS, 'total'].map(key => [key, 0]))]))
+    const keyOf = credit => {
+      const origin = originOf(credit)
+      const match = lines.find(line => line.document_id === credit.original_id && line.source_id === origin)
+      return match && match.document_id + ':' + match.line
+    }
+    for (const credit of credits) {
+      const key = keyOf(credit)
+      if (key) for (const head of [...HEADS, 'total']) used.get(key)[head] += credit[head]
+    }
+    const intraOf = doc => doc.issuer_state === doc.place_state
+    const pending = new Map()
+    const add = (line, entry) => {
+      const key = line.document_id + ':' + line.line
+      for (const head of [...HEADS, 'total']) used.get(key)[head] += head === 'total' ? entry.gross : entry.fixed[head]
+      pending.set(line.doc.id, [...(pending.get(line.doc.id) ?? []), entry])
+    }
     for (const item of namedReturns) {
       if (open <= 0) break
-      if (get("SELECT 1 FROM tax_document_line l JOIN tax_document d ON d.id=l.document_id WHERE d.original_id=? AND l.source_kind='product_return' AND l.source_id=?", invoice.id, item.id)) continue
-      const base = original.find(line => line.source_id === item.line_id)
+      if (credits.some(line => line.source_kind === 'product_return' && line.source_id === item.id)) continue
+      const base = lines.find(line => line.source_id === item.line_id)
       if (!base) continue
-      const gross = Math.min(item.amount, open)
-      lines.push({ description: 'Return: ' + base.description, hsn_sac: base.hsn_sac, quantity: item.quantity, rate_bps: base.rate_bps, gross,
-        source_kind: 'product_return', source_id: item.id })
-      open -= gross
+      const left = base.total - used.get(base.document_id + ':' + base.line).total
+      const amount = Math.min(item.amount, open, left)
+      if (amount <= 0) continue
+      const entry = creditFor(base, used.get(base.document_id + ':' + base.line), amount, intraOf(base.doc))
+      add(base, { description: 'Return: ' + base.description, hsn_sac: base.hsn_sac, quantity: item.quantity, rate_bps: base.rate_bps,
+        source_kind: 'product_return', source_id: item.id, ...entry })
+      open -= entry.gross
     }
     if (open > 0) {
-      const weight = original.reduce((total, line) => total + line.total, 0)
-      const shares = original.map(line => ({ line, amount: Math.floor(open * line.total / weight), rest: (open * line.total) % weight }))
-      let left = open - shares.reduce((total, share) => total + share.amount, 0)
-      for (const share of [...shares].sort((a, b) => b.rest - a.rest || a.line.line - b.line.line)) if (left-- > 0) share.amount += 1
+      const room = lines.map(line => ({ line, left: line.total - used.get(line.document_id + ':' + line.line).total })).filter(item => item.left > 0)
+      const weight = room.reduce((total, item) => total + item.left, 0)
+      open = Math.min(open, weight)
+      const shares = room.map(item => ({ ...item, amount: Math.floor(open * item.left / weight), rest: (open * item.left) % weight }))
+      let extra = open - shares.reduce((total, share) => total + share.amount, 0)
+      for (const share of [...shares].sort((a, b) => b.rest - a.rest)) if (extra > 0 && share.amount < share.left) { share.amount += 1; extra -= 1 }
       for (const { line, amount } of shares) {
-        if (amount > 0) lines.push({ description: 'Refund: ' + line.description, hsn_sac: line.hsn_sac, quantity: 1, rate_bps: line.rate_bps,
-          gross: amount, source_kind: 'refund', source_id: line.source_id })
+        if (amount <= 0) continue
+        const entry = creditFor(line, used.get(line.document_id + ':' + line.line), amount, intraOf(line.doc))
+        add(line, { description: 'Refund: ' + line.description, hsn_sac: line.hsn_sac, quantity: 1, rate_bps: line.rate_bps,
+          source_kind: 'refund', source_id: line.source_id, ...entry })
       }
     }
-    if (!lines.length) return
-    issue({ kind: 'credit_note', issuer: invoice.issuer, party: { name: invoice.issuer_name, gstin: invoice.issuer_gstin, state: invoice.issuer_state,
-      address: invoice.issuer_address }, recipient: { kind: invoice.recipient_kind, id: invoice.recipient_id, name: invoice.recipient_name },
-    city: invoice.city_id, org: invoice.org_id, subject: { kind: invoice.subject_kind, id: invoice.subject_id }, original: invoice.id,
-    currency: invoice.currency, lines, charge: invoice.kind === 'tax_invoice', intra: invoice.issuer_state === invoice.place_state,
-    place: invoice.place_state, reason: 'Refund to customer' })
+    for (const invoice of invoices) {
+      const entries = pending.get(invoice.id)
+      if (!entries?.length) continue
+      issue({ kind: 'credit_note', issuer: invoice.issuer, party: { name: invoice.issuer_name, gstin: invoice.issuer_gstin, state: invoice.issuer_state,
+        address: invoice.issuer_address }, recipient: { kind: invoice.recipient_kind, id: invoice.recipient_id, name: invoice.recipient_name },
+      city: invoice.city_id, org: invoice.org_id, subject: { kind, id }, original: invoice.id, currency: invoice.currency, lines: entries,
+      charge: invoice.kind === 'tax_invoice', intra: intraOf(invoice), place: invoice.place_state, reason: 'Refund to customer' })
+    }
   }
 
   // Goods: the distributor is the supplier of record and invoices when the order first ships.
   function syncProduct(id) {
     const order = get('SELECT o.*, a.name AS customer_name FROM product_order o JOIN actor a ON a.id=o.customer_id WHERE o.id=?', id)
     if (!order) return
-    let invoice = invoiceOf('product_order', id)
+    let invoice = invoicesOf('product_order', id)[0]
     const shipped = order.state === 'delivered' || get('SELECT 1 FROM product_shipment s JOIN product_line l ON l.id=s.line_id WHERE l.order_id=?', id)
     if (!invoice && shipped) {
       const party = partyOf(order.org_id)
@@ -168,7 +216,7 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
         recipient: { kind: 'customer', id: order.customer_id, name: order.customer_name }, city: order.city_id, org: order.org_id,
         subject: { kind: 'product_order', id }, currency: order.currency, lines, charge, intra: (party.state ?? place) === place, place, flags }))
     }
-    if (invoice) creditRefunds(invoice, all(`SELECT r.id, r.line_id, r.quantity, r.amount FROM product_return r JOIN product_line l ON l.id=r.line_id
+    if (invoice) creditRefunds('product_order', id, all(`SELECT r.id, r.line_id, r.quantity, r.amount FROM product_return r JOIN product_line l ON l.id=r.line_id
       WHERE l.order_id=? AND r.state='refunded' ORDER BY r.rowid`, id))
   }
 
@@ -178,7 +226,7 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
     const booking = get(`SELECT b.*, a.name AS customer_name, s.package_id, p.name AS package_name FROM service_booking b
       JOIN actor a ON a.id=b.customer_id JOIN service_slot s ON s.listing_id=b.slot_id JOIN service_package p ON p.id=s.package_id WHERE b.id=?`, id)
     if (!booking) return
-    let invoice = invoiceOf('service_booking', id)
+    let invoice = invoicesOf('service_booking', id)[0]
     const done = booking.state === 'completed' || get("SELECT 1 FROM service_visit WHERE booking_id=? AND state='done'", id)
     if (!invoice && done) {
       const rule = ruleFor(catalogue.categoryOfPackage(booking.package_id))
@@ -197,7 +245,24 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
         party, recipient: { kind: 'customer', id: booking.customer_id, name: booking.customer_name }, city: booking.city_id, org: booking.org_id,
         subject: { kind: 'service_booking', id }, currency: booking.currency, lines, charge, intra: (party.state ?? place) === place, place, flags }))
     }
-    if (invoice) creditRefunds(invoice)
+    // Extras paid after the first invoice (for example during a rework visit) get a supplementary invoice from the
+    // same issuer with the same treatment; the first invoice is never changed.
+    if (invoice) {
+      const late = all(`SELECT * FROM service_extra e WHERE e.booking_id=? AND e.state='paid' AND NOT EXISTS (SELECT 1 FROM tax_document_line l
+        JOIN tax_document d ON d.id=l.document_id WHERE d.subject_kind='service_booking' AND d.subject_id=? AND l.source_kind='service_extra' AND l.source_id=e.id)
+        ORDER BY e.rowid`, id, id)
+      if (late.length) {
+        const base = get('SELECT hsn_sac, rate_bps FROM tax_document_line WHERE document_id=? ORDER BY line LIMIT 1', invoice.id)
+        const rule = ruleFor(catalogue.categoryOfPackage(booking.package_id))
+        issue({ kind: invoice.kind, issuer: invoice.issuer, party: { name: invoice.issuer_name, gstin: invoice.issuer_gstin, state: invoice.issuer_state,
+          address: invoice.issuer_address }, recipient: { kind: 'customer', id: booking.customer_id, name: booking.customer_name }, city: booking.city_id,
+        org: booking.org_id, subject: { kind: 'service_booking', id }, currency: booking.currency, charge: invoice.kind === 'tax_invoice',
+        intra: invoice.issuer_state === invoice.place_state, place: invoice.place_state, reason: 'Supplementary invoice for extras',
+        flags: JSON.parse(invoice.flags), lines: late.map(extra => ({ description: 'Extra: ' + extra.description, hsn_sac: base?.hsn_sac ?? rule.hsn_sac,
+          quantity: 1, rate_bps: base?.rate_bps ?? rule.rate_bps, gross: extra.amount, source_kind: 'service_extra', source_id: extra.id })) })
+      }
+      creditRefunds('service_booking', id)
+    }
   }
 
   // A payout gets one statement, with the platform's commission invoice to the partner (DEC-21).
