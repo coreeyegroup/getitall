@@ -102,6 +102,7 @@ record), GST TCS as e-commerce operator, section 194-O TDS, GST on certain marke
 | 3b · Tax and invoices | 0.13.0 | GST rules, invoices, credit notes, commission invoices, payout statements (O-3 on the recommended default) | done |
 | 3c · Inventory locations | 0.14.0 | Stock by location, append-only stock ledger, promised units, ship from a location (G-13 partly) | done |
 | 4 · Real payments | 0.15.0 | Every provider behind one contract (DEC-23), routing and safe failover, signed idempotent webhooks, split settlement with withholding, daily reconciliation | done in sandbox |
+| 4b · Invoice models | 0.16.0 | GST law per line, platform as agent, platform as reseller; selectable per city and category (O-3, DEC-26) | done |
 | Pilot gate | — | Full pilot-day drills; CA and lawyer sign-off | owner |
 
 Stage 2 acceptance: two distributors offer the same supplier SKU in one city (0.10.0); search finds a product by name,

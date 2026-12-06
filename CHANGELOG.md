@@ -4,6 +4,30 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.16.0] · 2026-12-06 · Agent: Claude
+- Invoice models selectable in settings (MW-8). Owner decision O-3 answered on 6 Dec 2026: build every option and keep
+  them all open (DEC-26). Gap G-05 stays partly closed.
+  - **Three models, per city and category.** Platform settings › GST and invoicing › Invoice model. *GST law per line*
+    (the default, as before): distributors invoice goods, providers invoice services, the platform invoices s.9(5)
+    services and its commission. *Platform as agent*: the same documents in the partner's name, issued by the platform
+    on its behalf (the invoice says so). *Platform buys and resells*: the platform invoices the customer itself; the
+    partner is paid the price less the platform margin, with no commission invoice, TCS, s.194-O TDS or s.9(5)
+    amount, and the payout statement lists the purchase invoice the platform expects from the partner (by line,
+    at each line's GST rate) to match before claiming input tax credit.
+  - **Rules work like payment routes.** The most specific scope wins (city and category, category, city, everywhere);
+    a new rule replaces the old one for its scope, a withdrawn rule falls back, and the history is kept.
+  - **Fixed per order or booking.** The model is recorded at the first invoice and never changes, so credit notes and
+    supplementary invoices always come from the same issuer. The law still wins: under the agent model, s.9(5)
+    services are invoiced by the platform.
+- Migration 016 (additive). Older releases read every document as before.
+- Tests: 63 (61 existing pass; ledger and backup expect 16 migrations; 2 new in `invoice-models.test.mjs`).
+- Verified: full suite; release check; browser smoke of the settings section and a reseller statement; rollback
+  0.16.0 → 0.15.0 → 0.16.0.
+- Not verified: Ubuntu install; a chartered accountant's review of each model (the agent wording, reseller purchase
+  invoices, and s.194Q TDS on purchases, which may apply to a reseller above the turnover limit and is not computed).
+  After a rollback, 0.15.0 treats a reseller order it settles as a marketplace order (commission invoice and TDS).
+- Next: refunds through the provider; settlement-break resolution; live-mode readiness checklist for the owner.
+
 ## [0.15.0] · 2026-12-06 · Agent: Claude
 - Stage 4 · Real payments, sandbox (MW-7). Gap G-07 partly closed. Owner decision O-2 answered on 6 Dec 2026: build
   every option and keep them all open (DEC-23). Still sandbox only: no live keys, no network calls.

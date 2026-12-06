@@ -75,7 +75,7 @@ export function createSettings({ get, all, run, transaction, fail, now, catalogu
 
   const actions = {
     // GST settings (DEC-19): versioned in taxes.mjs; issued documents keep the values they were issued with.
-    ...Object.fromEntries(['set_tax_rule', 'set_city_tax_state', 'set_tax_profile'].map(name => [name, (actor, fields) => {
+    ...Object.fromEntries(['set_tax_rule', 'set_city_tax_state', 'set_tax_profile', 'set_invoice_model'].map(name => [name, (actor, fields) => {
       audit(actor, name, fields.category ?? fields.city ?? 'platform', taxes.actions[name](actor, fields))
     }])),
     // Promise times per city (DEC-14). Apply to orders paid and visits checked after the change.
