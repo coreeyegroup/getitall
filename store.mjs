@@ -20,6 +20,8 @@ import { createCommission, feeFor } from './commission.mjs'
 import { createPayments } from './payments.mjs'
 import { createSuppliers } from './suppliers.mjs'
 import { createSettings } from './settings.mjs'
+import { createFulfilment } from './fulfilment.mjs'
+import { createAvailability } from './availability.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
@@ -110,11 +112,14 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
   const catalogue = createCatalogue({ get, all, run, has, fail, now })
   const commission = createCommission({ get, all, run, transaction, has, fail, now, catalogue })
   const payments = createPayments({ get, all, run, fail, now })
+  const fulfilment = createFulfilment({ get, all, run, fail, now, has })
+  const availability = createAvailability({ get, all, run, fail, now })
   transaction(() => {
     applyMigrations({ db, get, all, run }, now)
     catalogue.backfill()
     payments.backfill()
     payments.reconcile()
+    fulfilment.backfill()
   })
 
   function audit(actor, city, id, action, detail) {
@@ -185,15 +190,17 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     AND (l.slot_start IS NULL OR l.slot_start > ?)`
 
   const dashboard = createDashboards({ get, all, rollout, fail })
+  const service = createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, availability, fulfilment })
   const suppliers = createSuppliers({ get, all, run, transaction, fail, now, catalogue })
-  const settings = createSettings({ get, all, run, transaction, fail, now, catalogue })
+  const settings = createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment })
   return {
     db,
     rollout,
     accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength,adminEligible:actor => dashboard.choices(actor).includes('admin') }),
     dashboard,
-    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments }),
-    service: createServicePilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments }),
+    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment }),
+    service,
+    fulfilment,
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     organizations: () => all('SELECT id,name FROM organization ORDER BY name'),
     cities: () => all('SELECT * FROM city ORDER BY id'),
@@ -221,6 +228,15 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     listing(id) {
       const row = get(listingSelect + ' AND l.id=?', new Date().toISOString(), id)
       return row && { ...row, category_id: catalogue.categoryOfListing(row.id) }
+    },
+    // Bookable service packages with open times, filtered like catalog() (DEC-13, DEC-15).
+    servicePackages(city, categoryId = '', query = '') {
+      const scope = categoryId ? new Set(catalogue.descendants(categoryId)) : null
+      const terms = searchTerms(query)
+      return service.packages(city).filter(pkg => !scope || scope.has(pkg.category_id)).filter(pkg => {
+        const haystack = [pkg.name, pkg.description, catalogue.categoryWords(pkg.category_id)].join(' ').toLocaleLowerCase('en-IN')
+        return terms.every(term => haystack.includes(term))
+      })
     },
     // The same SKU from other distributors in this city that a customer can see now, cheapest first.
     alsoSoldBy(id) {

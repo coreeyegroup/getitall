@@ -13,7 +13,7 @@ const holdDuration = 10 * 60 * 1000
 const cartKey = rows => createHash('sha256').update(JSON.stringify(rows.map(row => [row.id, row.quantity, row.price]))).digest('hex')
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
-export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments }) {
+export function createProductPilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, fulfilment }) {
   // Fee for units of a committed line, at the rate fixed when the cart was reserved (DEC-5).
   const lineFee = (line, quantity) => feeFor(line.price, quantity, commission.rateOf('product_line', line.id))
   const pay = (order, to, options) => payments.transition('product_order', order.id, to, options)
@@ -213,6 +213,7 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
     const outcome = late ? 'late_refunded' : 'paid'
     run('INSERT INTO product_payment_event VALUES (?,?,?,?,?)', fields.reference, order.id, amount, order.currency, outcome)
     run('UPDATE product_order SET state=? WHERE id=?', outcome, order.id)
+    if (!late) fulfilment.ensureOrder({ ...order, state: 'paid' })
     audit(actor, order, late ? 'late_payment_refunded' : 'payment_captured', fields.reference)
   }
 
@@ -231,12 +232,14 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       if (totals('product_shipment', line.id) + quantity > line.quantity) fail(409, 'Quantity exceeds unshipped units.')
       if (get('SELECT 1 FROM product_shipment WHERE tracking=?', tracking)) fail(409, 'Tracking reference already in use.')
       run("INSERT INTO product_shipment VALUES (?,?,?,?,'shipped')", randomUUID(), line.id, quantity, tracking)
+      fulfilment.orderAction(actor, order, 'shipped', { tracking })
       audit(actor, order, 'product_shipped', tracking)
       return
     }
     const shipment = get("SELECT * FROM product_shipment WHERE id=? AND line_id=? AND state='shipped'", fields.reference ?? '', line.id)
     if (!shipment) fail(409, 'This shipment is unavailable for delivery confirmation.')
     run("UPDATE product_shipment SET state='delivered' WHERE id=?", shipment.id)
+    fulfilment.orderAction(actor, order, 'delivered', { shipment: shipment.id, proof: fields.proof })
     const fee = lineFee(line, shipment.quantity)
     post(order, 'delivery:' + shipment.id, 'customer_funds', 'seller_payable', line.price * shipment.quantity - fee)
     post(order, 'delivery:' + shipment.id, 'customer_funds', 'commission', fee, 2)
@@ -325,6 +328,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
   const orderActions = {
     capture_payment: [operating, simulatePayment],
     fail_payment: [operating, simulatePayment],
+    accept_order: [sameSeller, (actor, order, action) => fulfilment.orderAction(actor, order, action)],
+    pack_order: [sameSeller, (actor, order, action) => fulfilment.orderAction(actor, order, action)],
     ship_product: [sameSeller, shipmentAction],
     deliver_product: [sameSeller, shipmentAction],
     request_return: [customer, returnAction],
@@ -427,7 +432,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       const charges = payments.list('product_order', id)
       return {
         order: visible, roles,
-        status: { ...productOrderStatus(order, detailed), payment: charges.find(item => item.purpose === 'charge')?.state ?? null },
+        fulfilment: fulfilment.orderView(id),
+        status: { ...productOrderStatus(order, detailed, fulfilment.orderView(id)), payment: charges.find(item => item.purpose === 'charge')?.state ?? null },
         payments: moneyView ? charges : [],
         lines: detailed,
         payout: roles.finance ? payout : payout && { state: payout.state },

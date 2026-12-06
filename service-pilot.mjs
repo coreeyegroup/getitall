@@ -12,7 +12,7 @@ import { serviceBookingStatus } from './lifecycle.mjs'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const moving = ['pending_assignment', 'assigned', 'accepted']
 
-export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments }) {
+export function createServicePilot({ get, all, run, transaction, has, fail, now, intake, catalogue, commission, payments, availability, fulfilment }) {
   const pay = (b, to, options) => payments.transition('service_booking', b.id, to, options)
   const text = (value, max = 240) => {
     const result = value?.trim()
@@ -108,6 +108,10 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
         run('INSERT INTO service_package VALUES (?,?,?,?,?,?,?)', id, city, org, text(fields.name, 80), text(fields.note),
           integer(fields.price, 1, 100000000), integer(fields.minutes, 15, 480))
         run("INSERT INTO service_category VALUES ('package',?,?)", id, categoryId)
+      } else if (action === 'publish_window') {
+        availability.publish(actor, { city, org, start: fields.start, end: fields.end })
+      } else if (action === 'withdraw_window') {
+        availability.withdraw(actor, fields)
       } else if (action === 'withdraw_slot') {
         const s = slot(fields.slot)
         if (!s || s.provider_id !== actor || s.city_id !== city || s.org_id !== org) fail(404, 'Slot not found.')
@@ -342,8 +346,26 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
   }
   function perform(actor, fields) {
     const action = fields.action
-    if (['apply_provider','review_provider','publish_package','publish_slot','withdraw_slot'].includes(action)) return profile(actor, action, fields)
+    if (['apply_provider','review_provider','publish_package','publish_slot','withdraw_slot','publish_window','withdraw_window'].includes(action)) {
+      return profile(actor, action, fields)
+    }
     if (action === 'reserve') return reserve(actor, fields)
+    // The package page posts one choice: a published slot or a time inside a window.
+    if (action === 'reserve_choice') {
+      const [kind, value] = String(fields.choice ?? '').split(':')
+      if (kind === 'slot') {
+        if (slot(value)?.package_id !== fields.package) fail(409, 'Choose one of the offered times.')
+        return reserve(actor, { ...fields, slot: value })
+      }
+      if (kind !== 'time') fail(400, 'Choose one of the offered times.')
+      return perform(actor, { ...fields, action: 'reserve_time', start: value })
+    }
+    // A time chosen inside a provider's window: create the appointment, then the normal hold (DEC-15).
+    if (action === 'reserve_time') {
+      const pkg = get('SELECT * FROM service_package WHERE id=?', fields.package ?? '')
+      if (!pkg || !has(actor, 'customer', pkg.city_id)) fail(404, 'Service package not found.')
+      return reserve(actor, { ...fields, slot: availability.materialise(pkg, fields.start) })
+    }
     if (!Object.hasOwn(commands, action)) fail(400, 'Unknown service action.')
     const b = readable(actor, fields.booking)
     const roles = who(actor, b)
@@ -354,8 +376,26 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
     return '/service-bookings/' + b.id
   }
 
+  // Bookable packages for the browse page (DEC-15): each with its next open times from windows and published slots.
+  function openTimes(pkg) {
+    const published = all(slotQuery + " WHERE s.package_id=? AND s.active=1 AND l.units=1 AND s.start_ms>? AND r.state='approved' AND o.approved=1 ORDER BY s.start_ms LIMIT 40",
+      pkg.id, now()).map(row => ({ start_ms: row.start_ms, slot: row.listing_id }))
+    const generated = availability.times(pkg).filter(start => !published.some(row => row.start_ms === start)).map(start => ({ start_ms: start }))
+    return [...published, ...generated].sort((a, b) => a.start_ms - b.start_ms).slice(0, 40)
+  }
+  const packageSelect = `SELECT p.*, c.zone, c.currency, c.timezone, o.name AS partner FROM service_package p JOIN city c ON c.id=p.city_id
+    JOIN organization o ON o.id=p.org_id WHERE c.enabled=1 AND o.approved=1 AND NOT EXISTS (SELECT 1 FROM city_rollout r WHERE r.city_id=p.city_id AND r.services=0)`
+  function packages(city) {
+    return all(packageSelect + ' AND p.city_id=? ORDER BY p.name', city).map(pkg => ({ ...pkg, category_id: catalogue.categoryOfPackage(pkg.id), times: openTimes(pkg).slice(0, 3) }))
+      .filter(pkg => pkg.times.length)
+  }
+  function servicePackage(id) {
+    const pkg = get(packageSelect + ' AND p.id=?', id)
+    return pkg && { ...pkg, category_id: catalogue.categoryOfPackage(pkg.id), times: openTimes(pkg) }
+  }
+
   return {
-    expire, slot,
+    expire, slot, packages, servicePackage,
     command(actor, { commandId, csrf, ...fields }) {
       if (!uuid.test(commandId ?? '')) fail(400, 'A service command UUID is required.')
       const hash = createHash('sha256').update(JSON.stringify(Object.entries(fields).sort())).digest('hex')
@@ -367,6 +407,8 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
           return saved.location
         }
         const location = perform(actor, fields)
+        const booking = location.match(/^\/service-bookings\/(.+)$/)?.[1]
+        if (booking) fulfilment.syncVisit(booking)
         run('INSERT INTO service_command VALUES (?,?,?,?)', actor, commandId, hash, location)
         return location
       })
@@ -389,7 +431,7 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
         OR EXISTS(SELECT 1 FROM service_trust_scope t WHERE t.actor_id=? AND t.city_id=b.city_id
           AND EXISTS(SELECT 1 FROM service_issue i WHERE i.booking_id=b.id AND i.kind='safety'))
         ORDER BY safety_hold DESC,b.rowid DESC LIMIT 100`, actor, actor, actor, actor)
-      return { reviews, packages, slots, bookings, categories: catalogue.categories('service') }
+      return { reviews, packages, slots, bookings, windows: availability.windows(actor), categories: catalogue.categories('service') }
     },
     details(actor, id) {
       const booking = readable(actor, id)
@@ -402,9 +444,11 @@ export function createServicePilot({ get, all, run, transaction, has, fail, now,
       const consent = get("SELECT detail FROM service_event WHERE booking_id=? AND action='accept_rework_slot' ORDER BY id DESC LIMIT 1", id)
       const proposed = consent ? JSON.parse(consent.detail) : null
       const charges = payments.list('service_booking', id)
+      const visits = fulfilment.visitView(booking)
+      const visit = visits.find(item => item.visit === booking.visit)
       return {
-        booking, roles, current, alternatives,
-        status: { ...serviceBookingStatus(booking), payment: charges.find(item => item.purpose === 'charge')?.state ?? null },
+        booking, roles, current, alternatives, visits,
+        status: { ...serviceBookingStatus(booking, visit), payment: charges.find(item => item.purpose === 'charge')?.state ?? null },
         payments: roles.customer || roles.operator || roles.finance ? charges : [],
         commission_bps: roles.finance ? commission.rateOf('service_booking', id) : undefined,
         hold: Boolean(safetyOpen(booking)),

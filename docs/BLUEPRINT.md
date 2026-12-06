@@ -97,7 +97,7 @@ record), GST TCS as e-commerce operator, section 194-O TDS, GST on certain marke
 |---|---|---|---|
 | 1 · Commerce foundation | 0.9.0 | Catalogue, commission, payments, migration ledger, governance | done |
 | 2a · Suppliers, search, settings | 0.10.0 | Supplier role, multi-distributor offers, search, admin settings | done |
-| 2b · Fulfilment and availability | 0.11.0 | Fulfilment and visit records own status (G-03); availability table replaces slot listings (G-04) | next |
+| 2b · Fulfilment and availability | 0.11.0 | Fulfilment and visit records (G-03); availability windows replace browsing slot listings (G-04); service levels and control tower | done |
 | 3 · Partners, tax, invoices | — | Self-onboarding with KYC and bank, GST lines, invoices, credit notes, payout statements | planned |
 | 4 · Real payments | — | Provider adapter, split settlement, idempotent webhooks, daily reconciliation | planned |
 | Pilot gate | — | Full pilot-day drills; CA and lawyer sign-off | owner |

@@ -34,15 +34,41 @@ export function servicePages({ escape, form, money, date }) {
           select('Service category','category',(record.categories ?? []).map(c => [c.id, c.path])) + input('Price in paise','price','','number') +
           input('Duration in minutes','minutes','60','number'), fields) : ''}
         ${own && r.state === 'approved' && packages.length ? command(session, 'publish_slot', 'Publish availability',
-          select('Service package','package',packages.map(p => [p.id,p.name])) + input('Start time (India)','start','','datetime-local'), fields) : ''}</li>`
+          select('Service package','package',packages.map(p => [p.id,p.name])) + input('Start time (India)','start','','datetime-local'), fields) : ''}
+        ${own && r.state === 'approved' ? command(session, 'publish_window', 'Publish working window',
+          input('From (India time)','start','','datetime-local') + input('To (India time)','end','','datetime-local'), fields) : ''}</li>`
     }).join('')
     const slots = record.slots.map(s => `<li>${escape(s.name)} · ${date(s.start_ms)} · ${s.units ? 'Open' : 'Reserved'}
       ${s.units ? command(session, 'withdraw_slot', 'Withdraw open slot', '', { city: s.city_id, org: s.org_id, slot: s.listing_id }) : ''}</li>`).join('')
     const bookings = record.bookings.map(b => `<li><a href="/service-bookings/${escape(b.id)}">${escape(b.name)} · ${escape(b.id.slice(0,8))}</a>
       · ${date(b.start_ms)} · ${escape(words(b.state))}${b.safety_hold ? ' · Safety hold' : ''}</li>`).join('')
+    const windows = (record.windows ?? []).map(w => `<li>${date(w.start_ms)} to ${date(w.end_ms)}
+      ${command(session, 'withdraw_window', 'Withdraw window', '', { city: w.city_id, org: w.org_id, window: w.id })}</li>`).join('')
     return `<section><h2>Appointments</h2>${bookings ? '<ul>' + bookings + '</ul>' : '<p>No service bookings in your scope.</p>'}</section>
       ${reviews ? '<section><h2>Provider profiles and packages</h2><ul class="cards">' + reviews + '</ul></section>' : ''}
-      ${slots ? '<section><h2>My availability</h2><ul>' + slots + '</ul></section>' : ''}`
+      ${windows ? '<section><h2>My working windows</h2><p>Customers can book any open time inside these windows.</p><ul>' + windows + '</ul></section>' : ''}
+      ${slots ? '<section><h2>My appointments and single slots</h2><ul>' + slots + '</ul></section>' : ''}`
+  }
+
+  // One line per visit (DEC-16): who, when, and whether they were on time.
+  function visitList(visits) {
+    if (!visits.length) return ''
+    const step = (label, at) => at ? ` · ${label} ${date(at)}` : ''
+    return `<section><h2>Visits</h2><ol>${visits.map(v => `<li>Visit ${v.visit} · ${escape(words(v.state))} · ${date(v.start_ms)}
+      ${v.provider_id ? ' · ' + escape(v.provider_id) : ''}${step('assigned', v.assigned_ms)}${step('accepted', v.accepted_ms)}${step('arrived', v.arrived_ms)}
+      ${step('finished', v.finished_ms)}${v.late ? ' · <strong>late</strong>' : ''}</li>`).join('')}</ol></section>`
+  }
+
+  // Package page: open times from providers' windows and published slots.
+  function packagePage(session, pkg) {
+    if (!pkg.times.length) return '<p>No open times in the next two weeks.</p>'
+    const choices = pkg.times.map(item => [item.slot ? 'slot:' + item.slot : 'time:' + item.start_ms, date(item.start_ms, pkg.timezone)])
+    return `<p class="intro">${escape(pkg.description)}</p><dl><dt>Partner</dt><dd>${escape(pkg.partner)}</dd>
+      <dt>Duration</dt><dd>${pkg.minutes} minutes</dd><dt>Total</dt><dd>${money(pkg.price, pkg.currency)}</dd>
+      <dt>Coverage</dt><dd>${escape(pkg.zone)}</dd></dl>
+      ${session ? form('/service-action', session, select('Start time', 'choice', choices) + select('Service zone', 'zone', [[pkg.zone, pkg.zone]]),
+        'Hold appointment for 10 minutes', { action: 'reserve_choice', commandId: randomUUID(), package: pkg.id, amount: pkg.price })
+        : '<p><a href="/sign-in">Sign in to book</a></p>'}`
   }
 
   function bookingPage(session, record) {
@@ -105,11 +131,12 @@ export function servicePages({ escape, form, money, date }) {
         ${addSafety ? act('safety', 'Report a restricted safety incident', input('Synthetic safety note','note')) : ''}</section>` : ''}
       ${payout || finance || ledger ? `<section><h2>Settlement</h2>${payout ? `<p>${escape(words(payout.state))}</p>` : ''}
         ${financeDetail}${finance}${reportRows ? '<ul>' + reportRows + '</ul>' : ''}${ledger ? '<ul>' + ledger + '</ul>' : ''}</section>` : ''}
-      <section><h2>Visit history</h2><ol>${timeline}</ol></section>`
+      ${visitList(record.visits ?? [], b.currency)}
+      <section><h2>Booking history</h2><ol>${timeline}</ol></section>`
   }
 
   return {
-    desk, bookingPage,
+    desk, bookingPage, packagePage,
     reserve: (session, listing) => command(session, 'reserve', 'Hold appointment for 10 minutes',
       select('Service zone', 'zone', [[listing.zone, listing.zone]]), { slot: listing.id, amount: listing.price }),
   }

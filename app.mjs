@@ -119,6 +119,15 @@ function statusPanel(status, payments, currency) {
     · ${escape(words(item.state))}${item.refunded ? ' · refunded ' + money(item.refunded, item.currency ?? currency) : ''}</li>`).join('')
   return `<p class="status-panel">${parts}</p>${charges ? '<details><summary>Payments</summary><ul>' + charges + '</ul></details>' : ''}`
 }
+// Operations control tower (DEC-14): what is late or about to be, worst first, with the next action.
+function controlTower(cities) {
+  return cities.map(city => `<section><h2>${escape(city.name)}</h2>
+    <p>Promises: accept within ${city.level.accept_minutes} min · dispatch within ${city.level.dispatch_hours} h ·
+    assign ${city.level.assign_lead_minutes} min before a visit · arrive within ${city.level.arrival_grace_minutes} min of the start.</p>
+    ${city.items.length ? '<ul class="cards">' + city.items.map(item => `<li><h3><a href="${escape(item.href)}">${escape(item.title)}</a></h3>
+      <p><strong>${escape(item.problem)}</strong> · ${item.overdue_minutes >= 0 ? item.overdue_minutes + ' min overdue' : 'due in ' + -item.overdue_minutes + ' min'}</p>
+      <p>Next: ${escape(item.next)}</p></li>`).join('') + '</ul>' : '<p>Nothing at risk right now.</p>'}</section>`).join('')
+}
 const mobileReads = new Set(['/health', '/sign-in', '/session', '/activity', '/cart', '/products', '/services'])
 const mobileWrites = new Set(['/sign-in', '/sign-out', '/product-action', '/service-action', '/checkout', '/action'])
 const mobileActions = {
@@ -156,6 +165,7 @@ export function createApp(revision = 'development', options = {}) {
       ...(store.suppliers.organisations(actor).length ? [['/supplier', 'Supplier workspace']] : []),
       ...(store.settings.isAdmin(actor) ? [['/settings', 'Platform settings']] : []),
       ...(store.roles(actor).includes('finance') ? [['/commission', 'Commission rules']] : []),
+      ...(store.roles(actor).includes('operator') ? [['/operations', 'Control tower']] : []),
     ]
     return links.length ? `<div class="links">${links.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}</div>` : ''
   }
@@ -229,6 +239,7 @@ export function createApp(revision = 'development', options = {}) {
       const serviceId = route.match(/^\/service-bookings\/([a-f0-9-]{36})$/)?.[1]
       const dashboard = route.match(/^\/dashboard\/(admin|distributor|provider|customer)$/)?.[1]
       const offerId = route.match(/^\/listing\/([a-z0-9-]{1,50})$/)?.[1]
+      const packageId = route.match(/^\/service-package\/([a-z0-9-]{1,50})$/)?.[1]
       if (mobile) {
         if (request.method === 'POST' && !mobileWrites.has(route) ||
             ['GET','HEAD'].includes(request.method) && !(mobileReads.has(route) || details || productId || serviceId || offerId)) {
@@ -380,6 +391,19 @@ export function createApp(revision = 'development', options = {}) {
         const record = store.settings.view(actor)
         return api ? json(200, record) : render(200, 'Platform settings', settingsView.settings(session, record))
       }
+      if (packageId) {
+        store.service.expire()
+        const pkg = store.service.servicePackage(packageId)
+        if (!pkg) throw new DomainError(404, 'Service package unavailable.')
+        return api ? json(200, pkg) : render(200, pkg.name, serviceView.packagePage(session, pkg))
+      }
+      if (route === '/operations') {
+        if (!actor) throw new DomainError(401, 'Sign in to continue.')
+        store.product.expire()
+        store.service.expire()
+        const cities = store.fulfilment.atRisk(actor)
+        return api ? json(200, { cities }) : render(200, 'Control tower', controlTower(cities))
+      }
       if (route === '/supplier') {
         if (!actor) throw new DomainError(401, 'Sign in to continue.')
         const record = store.suppliers.workspace(actor)
@@ -456,12 +480,18 @@ export function createApp(revision = 'development', options = {}) {
         if (category && !categories.some(item => item.id === category)) throw new DomainError(404, 'Category not found.')
         const query = (url.searchParams.get('q') ?? '').slice(0, 200)
         const rows = store.catalog(city, kind, category, query)
-        if (api) return json(200, { city: selected, listings: rows, ...(mobile ? { cities } : { categories, q: query }) })
+        // Services are browsed as packages with open times (DEC-15); single appointment rows stay reachable through them.
+        const packages = kind === 'service' && !mobile ? store.servicePackages(city, category, query) : []
+        if (api) return json(200, { city: selected, listings: rows, ...(mobile ? { cities } : { categories, q: query, ...(kind === 'service' ? { packages } : {}) }) })
         const options = cities.map(item => `<option value="${item.id}"${city === item.id ? ' selected' : ''}>${escape(item.name)}</option>`).join('')
         const categoryOptions = [['', 'All categories'], ...categories.map(item => [item.id, '\u2003'.repeat(item.depth) + item.name])]
           .map(([id, name]) => `<option value="${escape(id)}"${category === id ? ' selected' : ''}>${escape(name)}</option>`).join('')
         const pathOf = Object.fromEntries(categories.map(item => [item.id, item.path]))
-        const cards = rows.map(item => `<li><h2><a href="/listing/${item.id}">${escape(item.name)}</a></h2>
+        const packageCards = packages.map(item => `<li><h2><a href="/service-package/${escape(item.id)}">${escape(item.name)}</a></h2>
+          ${pathOf[item.category_id] ? `<p>${escape(pathOf[item.category_id])}</p>` : ''}
+          <p>${escape(item.partner)} · ${escape(item.zone)} · ${item.minutes} minutes</p><p><strong>${money(item.price, item.currency)}</strong>
+          · next ${date(item.times[0].start_ms, item.timezone)}</p></li>`).join('')
+        const cards = packageCards + rows.filter(item => kind === 'product' || !store.service.slot(item.id)).map(item => `<li><h2><a href="/listing/${item.id}">${escape(item.name)}</a></h2>
           ${pathOf[item.category_id] ? `<p>${escape(pathOf[item.category_id])}</p>` : ''}
           <p>${escape(item.partner)} · ${escape(item.zone)}</p><p><strong>${money(item.price, item.currency)}</strong>
           · ${item.available ? (kind === 'product' ? 'In stock' : 'Available') : 'Unavailable'}</p></li>`).join('')

@@ -15,6 +15,8 @@ export function settingsPages({ escape, form, money, date }) {
   const select = (label, name, choices, required = true) => `<label>${label}<select name="${name}"${required ? ' required' : ''}>${choices.map(([value, caption]) =>
     `<option value="${escape(value)}">${escape(caption)}</option>`).join('')}</select></label>`
   const input = (label, name, attributes = '') => `<label>${label}<input name="${name}" required ${attributes}></label>`
+  const number = (label, name, value, min, max) =>
+    `<label>${label}<input name="${name}" type="number" required min="${min}" max="${max}" value="${escape(value)}"></label>`
   const codeInput = label => input(label, 'id', 'maxlength="50" pattern="[a-z0-9][a-z0-9-]*"')
 
   function settings(session, record) {
@@ -51,6 +53,14 @@ export function settingsPages({ escape, form, money, date }) {
         input('Name', 'name', 'maxlength="80"') +
         ['supplier', 'distributor', 'service'].map(item => `<label><input type="checkbox" name="${item}" value="1"> ${item}</label>`).join(''))}</section>
       <section><h2>Organisations</h2><ul class="cards">${orgRows}</ul></section>
+      <section><h2>Service levels (promise times per city)</h2>
+        <p>Used for the operations control tower and late flags. Orders keep the times in force when they were paid.</p>
+        <ul class="cards">${record.cities.map(city => `<li><h3>${escape(city.name)}</h3>${act('set_service_level', 'Save service levels',
+          number('Distributor accepts an order within (minutes)', 'accept_minutes', city.level.accept_minutes, 5, 1440) +
+          number('Order dispatched within (hours)', 'dispatch_hours', city.level.dispatch_hours, 1, 168) +
+          number('Professional assigned at least (minutes before the visit)', 'assign_lead_minutes', city.level.assign_lead_minutes, 15, 2880) +
+          number('Professional arrives within (minutes after the start)', 'arrival_grace_minutes', city.level.arrival_grace_minutes, 0, 120),
+          { city: city.id })}</li>`).join('')}</ul></section>
       <section><h2>Add a category</h2>${act('add_category', 'Add category', select('Kind', 'kind', [['product', 'Product'], ['service', 'Service']]) +
         codeInput('Category code') + input('Name', 'name', 'maxlength="80"') +
         select('Parent (same kind)', 'parent', [['', 'Top level'], ...record.categories.map(item => [item.id, `${item.kind} · ${item.name}`])], false) +

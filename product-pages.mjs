@@ -81,6 +81,18 @@ export function productPages({ escape, form, money, date }) {
       ${stock ? '<section><h2>Inventory</h2><ul class="cards">' + stock + '</ul></section>' : ''}`
   }
 
+  // Distributor steps and promise times (DEC-14).
+  function fulfilmentPanel({ fulfilment: f, roles, order }, act) {
+    if (!f) return ''
+    const at = (label, value, late) => `<li>${label}: ${value ? date(value) : 'not yet'}${late ? ' · <strong>late</strong>' : ''}</li>`
+    const steps = roles.seller && order.state === 'paid' ? [
+      !f.accepted_ms ? act('accept_order', 'Accept order') : '',
+      !f.packed_ms ? act('pack_order', 'Mark packed') : '',
+    ].join('') : ''
+    return `<section><h2>Fulfilment</h2><ul>${at('Accept by', f.accept_by_ms)}${at('Accepted', f.accepted_ms, f.accepted_ms && f.accept_late)}
+      ${at('Packed', f.packed_ms)}${at('Dispatch by', f.dispatch_by_ms, f.dispatch_late)}</ul>${steps}</section>`
+  }
+
   function orderPage(session, record) {
     const { order, roles, lines, payout, journal, reports, cases, timeline } = record
     const act = (action, label, controls = '', fields = {}) => command(session, action, label, controls, { order: order.id, ...fields })
@@ -91,7 +103,8 @@ export function productPages({ escape, form, money, date }) {
       const returnable = delivered - line.returns.filter(item => item.state !== 'declined').reduce((sum,item) => sum + item.quantity, 0)
       const fields = { line: line.id }
       const shipments = line.shipments.map(item => `<li>${escape(item.tracking)} · ${item.quantity} · ${escape(words(item.state))}
-        ${roles.seller && item.state === 'shipped' ? act('deliver_product', 'Confirm delivered', '', { ...fields, reference: item.id }) : ''}</li>`).join('')
+        ${roles.seller && item.state === 'shipped' ? act('deliver_product', 'Confirm delivered',
+          '<label>Proof of delivery (optional, for example who received it)<input name="proof" maxlength="120"></label>', { ...fields, reference: item.id }) : ''}</li>`).join('')
       const returns = line.returns.map(item => `<li>${item.quantity} · ${escape(words(item.state))} · ${escape(item.reason)}
         ${roles.seller && item.state === 'requested' ? act('inspect_return', 'Record inspection',
           select('Inspection outcome', 'decision', [['restock','Received and restockable'],['damaged','Received and damaged'],['decline','Decline return']]),
@@ -133,6 +146,7 @@ export function productPages({ escape, form, money, date }) {
     return `<p><strong>${escape(words(order.state))}</strong> · ${money(order.amount, order.currency)} · ${escape(order.zone)}</p>
       ${order.state === 'held' ? `<p>Hold expires ${date(order.hold_until)}. A city operator can confirm the simulated payment.</p>` : ''}
       ${roles.customer && order.state === 'held' ? act('cancel_hold', 'Cancel unpaid hold') : ''}${capture}${failPayment}
+      ${fulfilmentPanel(record, act)}
       <ul class="cards">${items}</ul>
       ${payout || finance || ledger ? `<section><h2>Settlement</h2>${payout ? `<p>${escape(words(payout.state))}</p>` : ''}
         ${deposit}${finance}${reportHistory ? '<h3>Reports checked</h3><ul>' + reportHistory + '</ul>' : ''}${ledger ? '<ul>' + ledger + '</ul>' : ''}</section>` : ''}

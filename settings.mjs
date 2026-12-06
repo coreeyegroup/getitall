@@ -5,7 +5,7 @@
  *   service provider or customer for the pilot city needed a developer and a database edit (blueprint, DEC-12).
  * Purpose: let a platform administrator make these changes from a screen, with every change idempotent and audited.
  * Responsibilities: platform_admin checks; commands add_category, set_category, create_org, set_capability,
- *   create_person, grant_role, revoke_role; the settings read model. Granting distributor or provider creates the
+ *   create_person, grant_role, revoke_role, set_service_level (city promise times, DEC-14); the settings read model. Granting distributor or provider creates the
  *   draft review the city operator must still approve, so settings never bypasses onboarding review.
  * Must never: approve a seller or provider review (city operators do); delete a category or organisation (deactivate
  *   instead); let anyone who is not a platform admin change settings; remove the last platform admin; rewrite or delete
@@ -29,7 +29,7 @@ export const SETTINGS_ROLES = {
   platform_admin: { city: false, org: null },
 }
 
-export function createSettings({ get, all, run, transaction, fail, now, catalogue }) {
+export function createSettings({ get, all, run, transaction, fail, now, catalogue, fulfilment }) {
   const isAdmin = actor => Boolean(actor && get('SELECT 1 FROM platform_admin WHERE actor_id=?', actor))
   const audit = (actor, action, subject, detail) =>
     run('INSERT INTO settings_event(actor_id,action,subject,detail,created_ms) VALUES (?,?,?,?,?)',
@@ -73,6 +73,11 @@ export function createSettings({ get, all, run, transaction, fail, now, catalogu
   }
 
   const actions = {
+    // Promise times per city (DEC-14). Apply to orders paid and visits checked after the change.
+    set_service_level(actor, fields) {
+      const values = fulfilment.setServiceLevel(actor, fields.city, fields)
+      audit(actor, 'set_service_level', fields.city, values)
+    },
     add_category(actor, fields) {
       const kind = fields.kind
       if (!['product', 'service'].includes(kind)) fail(400, 'Choose product or service.')
@@ -175,7 +180,7 @@ export function createSettings({ get, all, run, transaction, fail, now, catalogu
     const byActor = Map.groupBy(roleRows, row => row.actor_id)
     return {
       roles: Object.keys(SETTINGS_ROLES),
-      cities: all('SELECT id, name, enabled FROM city ORDER BY id'),
+      cities: all('SELECT id, name, enabled FROM city ORDER BY id').map(city => ({ ...city, level: fulfilment.serviceLevel(city.id) })),
       categories: all('SELECT * FROM category ORDER BY kind, position, name'),
       organisations: all(`SELECT o.*, coalesce((SELECT group_concat(capability, ',') FROM
         (SELECT capability FROM organization_capability c WHERE c.org_id=o.id ORDER BY capability)), '') AS capabilities

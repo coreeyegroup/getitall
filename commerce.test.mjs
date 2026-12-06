@@ -83,7 +83,7 @@ test('migration ledger: ordered, recorded once, tamper-evident, and user_version
   createStore(path, 'k'.repeat(32)).db.close()
   createStore(path, 'k'.repeat(32)).db.close()
   const db = new DatabaseSync(path)
-  assert.deepEqual(db.prepare('SELECT number FROM schema_migration ORDER BY number').all().map(row => row.number), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.deepEqual(db.prepare('SELECT number FROM schema_migration ORDER BY number').all().map(row => row.number), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1)
   assert.equal(db.prepare("SELECT count(*) AS n FROM category WHERE id='lighting'").get().n, 1)
   db.prepare("UPDATE schema_migration SET sha256='0' WHERE number=8").run()
@@ -130,7 +130,7 @@ test('rollback recovery: records written by an older release get catalogue links
   assert.deepEqual(reconciledEvents.map(row => [row.from_state, row.to_state, row.source]),
     [[null, 'initiated', 'command'], ['initiated', 'captured', 'backfill']])
   const record = await result(customer('/product-orders/' + id))
-  assert.deepEqual(record.status, { order: 'confirmed', fulfilment: 'awaiting_shipment', payment: 'captured' })
+  assert.deepEqual(record.status, { order: 'confirmed', fulfilment: 'awaiting_acceptance', payment: 'captured' })
   assert.equal(record.payments[0].captured, 50000)
   const listing = await result(customer('/listing/old-kettle'))
   assert.equal(listing.category_id, 'general-products')

@@ -6,6 +6,12 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Stage 2b fulfilment and availability (0.11.0)
+
+Distributors accept and pack orders against promise times set per city; providers publish working windows and
+customers pick a time from a package page; each visit is recorded with its professional and timing; city operators
+see what is late at `/operations`. Decisions DEC-14 to DEC-16.
+
 ## Stage 2a suppliers, search and settings (0.10.0)
 
 Suppliers (brands, wholesalers) own products and SKUs and authorise which distributors may sell them; several
