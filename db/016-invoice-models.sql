@@ -1,6 +1,6 @@
 -- 016 · Invoice models selectable in settings (O-3, owner's rule: build every option and keep them open; DEC-26).
 -- Rollback-safe (DEC-4): new tables and triggers only; tax_document keeps its shape, so 0.15.0 still reads every
--- document. The model that applied to an order or booking is fixed when its first invoice is issued.
+-- document. The model is fixed at checkout for a product order and at the first invoice for a booking.
 
 -- law: follow GST law per line (DEC-19, the default). agent: the platform issues each invoice in the seller's or
 -- provider's name as their agent. reseller: the platform buys from the partner and sells to the customer itself.
@@ -16,7 +16,7 @@ BEGIN SELECT RAISE(ABORT,'Invoice model rules are versioned; add a new row'); EN
 CREATE TRIGGER invoice_model_rule_no_delete BEFORE DELETE ON invoice_model_rule
 BEGIN SELECT RAISE(ABORT,'Invoice model rules are versioned; add a new row'); END;
 
--- Which model an order or booking was invoiced under (fixed at its first invoice; absent means law, as before 0.16.0).
+-- Which model an order or booking is invoiced under (fixed once; absent means law, as before 0.16.0).
 CREATE TABLE tax_subject_model (
   subject_kind TEXT NOT NULL CHECK (subject_kind IN ('product_order','service_booking')), subject_id TEXT NOT NULL,
   model TEXT NOT NULL CHECK (model IN ('law','agent','reseller')), rule_id INTEGER REFERENCES invoice_model_rule(id),

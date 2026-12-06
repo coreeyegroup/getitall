@@ -16,11 +16,13 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     at each line's GST rate) to match before claiming input tax credit.
   - **Rules work like payment routes.** The most specific scope wins (city and category, category, city, everywhere);
     a new rule replaces the old one for its scope, a withdrawn rule falls back, and the history is kept.
-  - **Fixed per order or booking.** The model is recorded at the first invoice and never changes, so credit notes and
-    supplementary invoices always come from the same issuer. The law still wins: under the agent model, s.9(5)
+  - **Fixed per order or booking.** A product order's model is fixed at checkout (a cart whose items fall under
+    different models is refused, so they are checked out separately); a booking's at its first invoice. It never
+    changes, so credit notes and supplementary invoices always come from the same issuer. The law still wins: under the agent model, s.9(5)
     services are invoiced by the platform.
 - Migration 016 (additive). Older releases read every document as before.
-- Tests: 63 (61 existing pass; ledger and backup expect 16 migrations; 2 new in `invoice-models.test.mjs`).
+- Tests: 63 (61 existing pass; ledger and backup expect 16 migrations; 2 new in `invoice-models.test.mjs`, including
+  the review fix: a cart mixing items under different models is refused at checkout).
 - Verified: full suite; release check; browser smoke of the settings section and a reseller statement; rollback
   0.16.0 → 0.15.0 → 0.16.0.
 - Not verified: Ubuntu install; a chartered accountant's review of each model (the agent wording, reseller purchase

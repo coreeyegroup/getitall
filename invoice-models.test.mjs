@@ -88,6 +88,15 @@ test('goods: reseller and agent models change who invoices; payouts and statemen
   await result(settings(admin, 'set_invoice_model', { city: 'bengaluru', model: 'reseller', note: 'Platform buys and resells in Bengaluru' }))
   await result(settings(admin, 'set_invoice_model', { city: 'bengaluru', category: 'lighting', model: 'agent' }))
 
+  // One model per order: a cart mixing items under different models is refused at checkout.
+  await result(product(customer, 'cart_item', { listing: 'lamp', quantity: '1' }))
+  await result(product(customer, 'cart_item', { listing: 'tools', quantity: '1' }))
+  const mixed = await result(customer('/cart'))
+  const refused = await result(product(customer, 'hold_cart', { quote: mixed.quote, zone: 'Indiranagar', key: randomUUID() }), 409)
+  assert.match(refused.error, /different invoicing terms/)
+  assert.equal((await result(customer('/cart'))).rows.length, 2, 'the cart is kept, and its stock is not held')
+  await result(product(customer, 'cart_item', { listing: 'lamp', quantity: '0' }))
+
   // Reseller (city rule) for tools: the platform invoices the customer.
   const resold = await shippedOrder(people, 'tools')
   assert.deepEqual([resold.invoice.issuer, resold.invoice.kind], ['platform', 'tax_invoice'])

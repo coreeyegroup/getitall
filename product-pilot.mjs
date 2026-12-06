@@ -176,6 +176,8 @@ export function createProductPilot({ get, all, run, transaction, has, fail, now,
       run('INSERT INTO product_line VALUES (?,?,?,?,?,?)', line, id, row.id, row.name, row.price, row.quantity)
       commission.snapshot('product_line', line, rates[index])
     })
+    // One invoice model per order (DEC-26), fixed now so the customer's invoice matches what they checked out.
+    taxes.orderModel(id, first.city_id, rows.map(row => catalogue.categoryOfListing(row.id)))
     payments.open({ kind: 'product_order', id, city: first.city_id, amount: total, currency: first.currency, actor })
     // The provider is chosen by city and the first line's category (one seller per cart, DEC-9).
     gateways.start('product_order', id, { city: first.city_id, category: catalogue.categoryOfListing(first.id) })

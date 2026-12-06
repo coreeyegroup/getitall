@@ -89,7 +89,8 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
     }
     return { model: 'law', rule: null }
   }
-  // Fixed at the first invoice; an order or booking invoiced before 0.16.0 stays under law.
+  // Fixed at checkout for a product order and at the first invoice for a booking; anything invoiced before 0.16.0
+  // stays under law.
   const modelOf = (kind, id) => get('SELECT model FROM tax_subject_model WHERE subject_kind=? AND subject_id=?', kind, id)?.model ?? 'law'
   function decideModel(kind, id, city, category) {
     const found = get('SELECT model FROM tax_subject_model WHERE subject_kind=? AND subject_id=?', kind, id)
@@ -97,6 +98,17 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
     const { model, rule } = modelFor(city, category)
     run('INSERT INTO tax_subject_model VALUES (?,?,?,?,?)', kind, id, model, rule, now())
     return model
+  }
+  // An order has one invoice model. A cart whose lines fall under different models is refused at checkout
+  // (orderModel); an order held by an older release that mixes them falls back to the default, law.
+  function lineModel(city, categories) {
+    const found = categories.map(category => modelFor(city, category))
+    return found.every(item => item.model === found[0].model) ? found[0] : null
+  }
+  function orderModel(id, city, categories) {
+    const decided = lineModel(city, categories)
+    if (!decided) fail(409, 'Some items in this cart are sold under different invoicing terms. Check them out separately.')
+    run('INSERT OR IGNORE INTO tax_subject_model VALUES (?,?,?,?,?)', 'product_order', id, decided.model, decided.rule, now())
   }
   const agentNote = partner => `Issued by ${profile().legal_name} as agent on behalf of ${partner.name}`
   const RESELLER_NOTE = 'Sold by the platform, which bought these goods or services from the partner (reseller model)'
@@ -226,7 +238,12 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
     const shipped = order.state === 'delivered' || get('SELECT 1 FROM product_shipment s JOIN product_line l ON l.id=s.line_id WHERE l.order_id=?', id)
     if (!invoice && shipped) {
       const productLines = all('SELECT * FROM product_line WHERE order_id=? ORDER BY rowid', id)
-      const model = decideModel('product_order', id, order.city_id, catalogue.categoryOfListing(productLines[0]?.listing_id))
+      let model = modelOf('product_order', id)
+      if (!get("SELECT 1 FROM tax_subject_model WHERE subject_kind='product_order' AND subject_id=?", id)) {
+        const decided = lineModel(order.city_id, productLines.map(line => catalogue.categoryOfListing(line.listing_id))) ?? { model: 'law', rule: null }
+        run('INSERT INTO tax_subject_model VALUES (?,?,?,?,?)', 'product_order', id, decided.model, decided.rule, now())
+        model = decided.model
+      }
       const reseller = model === 'reseller'
       const seller = partyOf(order.org_id)
       const party = reseller ? platformParty() : seller
@@ -529,5 +546,5 @@ export function createTaxes({ get, all, run, fail, now, catalogue }) {
         effective: ruleFor(category.id) })) }
   }
 
-  return { ruleFor, profile, sync, backfill, withholding, posted, modelFor, modelOf, actions, document, forSubject, statement, overview, settingsView }
+  return { ruleFor, profile, sync, backfill, withholding, posted, modelFor, modelOf, orderModel, actions, document, forSubject, statement, overview, settingsView }
 }
