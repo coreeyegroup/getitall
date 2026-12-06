@@ -4,6 +4,27 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.11.0] · 2026-12-06 · Agent: Claude
+- Stage 2b · Fulfilment and availability (MW-3). Gaps: G-03 further closed, G-04 closed for customers.
+  - **Product fulfilment (DEC-14).** Each paid order gets promise times (accept by, dispatch by) fixed at payment.
+    Distributors can **Accept order** and **Mark packed**; shipping counts as acceptance; delivery takes optional
+    proof. Order pages show the fulfilment panel with late flags; status now reads awaiting acceptance → accepted →
+    packed → shipped → delivered.
+  - **Service levels (DEC-14).** New "Service levels" section in Platform settings, per city: accept minutes,
+    dispatch hours, assign lead minutes, arrival grace minutes. Defaults 120 / 24 / 120 / 15.
+  - **Control tower (DEC-14).** `/operations` for city operators: orders not accepted or not dispatched in time,
+    visits with no professional, not arrived, or overrunning, worst first with the next action.
+  - **Availability windows (DEC-15).** Providers publish working windows in the service workspace; customers browse
+    packages and choose a start time; the appointment is created when they book. Single slots still work.
+  - **Visit records (DEC-16).** Each visit of a booking keeps its professional, times and outcome; late arrivals are
+    flagged; booking pages list visits.
+- Migration 011 (additive). Tests: 46 (43 existing still pass; ledger and backup now expect 11 migrations; the
+  rollback-recovery order now reads "awaiting acceptance"; 3 new in `fulfilment.test.mjs`).
+- Verified: full suite on Node 24.22.3; browser smoke (package page → booking; control tower); one database 0.11.0 →
+  rollback to 0.10.1 (ship, assign, accept) → 0.11.0: fulfilment shows shipped and the visit shows accepted.
+- Not verified: Ubuntu install; phone layout; mobile app still books single slots (by design, DEC-15).
+- Next: Stage 3 (partners self-onboarding with KYC and bank, GST lines, invoices, payout statements).
+
 ## [0.10.1] · 2026-12-05 · Agent: Claude
 - Fix: browser sign-in through the SSH tunnel failed with "Open the loopback sandbox directly or through its SSH
   tunnel." Pages sent `Referrer-Policy: no-referrer`, so browsers posted forms with `Origin: null`, which the

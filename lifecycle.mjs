@@ -7,7 +7,7 @@
  * Purpose: pure functions that (a) project the legacy combined state into separate order/booking, fulfilment/visit
  *   statuses, and (b) infer a payment state for records that have no payment row yet.
  * Must never: touch the database, read the clock, or decide a transition. The combined state column remains the
- *   workflow owner in Stage 1; payments.mjs owns payment state. These functions only read.
+ *   workflow driver (kept for older releases); fulfilment and visit records add detail from 0.11.0; payments.mjs owns payment state. These functions only read.
  * Dependencies: none. Consumers: payments.mjs (backfill), store.mjs (details responses), lifecycle.test.mjs.
  * Position: domain layer, pure.
  */
@@ -17,7 +17,8 @@ const orderStatus = {
   cancelled: 'cancelled', payment_failed: 'cancelled', late_refunded: 'cancelled',
 }
 
-export function productOrderStatus(order, lines = []) {
+// fulfilment: the product_fulfilment row (0.11.0), when there is one, adds acceptance and packing before shipment.
+export function productOrderStatus(order, lines = [], fulfilment = null) {
   const status = { order: orderStatus[order.state] ?? 'unknown', fulfilment: 'not_applicable' }
   if (!['paid', 'delivered'].includes(order.state)) return status
   let total = 0, shipped = 0, delivered = 0
@@ -29,7 +30,8 @@ export function productOrderStatus(order, lines = []) {
     }
   }
   status.fulfilment = total && delivered === total ? 'delivered' : delivered ? 'partially_delivered'
-    : total && shipped === total ? 'shipped' : shipped ? 'partially_shipped' : 'awaiting_shipment'
+    : total && shipped === total ? 'shipped' : shipped ? 'partially_shipped'
+    : !fulfilment ? 'awaiting_shipment' : fulfilment.packed_ms ? 'packed' : fulfilment.accepted_ms ? 'accepted' : 'awaiting_acceptance'
   return status
 }
 
@@ -43,8 +45,10 @@ const visitStatus = {
   completed: 'done', no_show: 'no_show',
 }
 
-export function serviceBookingStatus(booking) {
-  return { booking: bookingStatus[booking.state] ?? 'unknown', visit: visitStatus[booking.state] ?? 'not_applicable' }
+// From 0.11.0 the visit record (service_visit) answers the visit question when it exists (DEC-16).
+export function serviceBookingStatus(booking, visit = null) {
+  const fromBooking = visitStatus[booking.state] ?? 'not_applicable'
+  return { booking: bookingStatus[booking.state] ?? 'unknown', visit: visit && fromBooking !== 'not_applicable' ? visit.state : fromBooking }
 }
 
 const none = { captured: 0, refunded: 0 }

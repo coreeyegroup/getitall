@@ -9,8 +9,8 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 |---|---|---|---|
 | G-01 | No categories, variants or SKUs; a product is one listing. | **closed** (0.9.0) | Category tree, product masters, SKUs, city offers, browse filter, variant links. `commerce.test.mjs` › catalogue. Next: attributes for search and filters (G-12). |
 | G-02 | Commission hard-coded at 10% in three places. | **closed** (0.9.0) | Governed rules, snapshots per line/booking/sale. `commerce.test.mjs` › commission. |
-| G-03 | Order, payment and booking state mixed in one column. | **partly closed** (0.9.0) | Payments separated with own machine and events; order/fulfilment/booking/visit projected separately. Next (Stage 2): fulfilment and visit records own their state; legacy `state` becomes derived. |
-| G-04 | Each service time slot is stored as a listing row. | open | Stage 2: availability as its own table (provider, window, capacity) with booking referencing it; keep listing rows readable for rollback. Categories already attach to the service package, not the slot. |
+| G-03 | Order, payment and booking state mixed in one column. | **partly closed** (0.11.0) | 0.9.0 separated payments. 0.11.0 adds fulfilment records (acceptance, packing, promise times, events) and visit records (per visit provider, times, outcome, lateness) that answer the fulfilment and visit questions (DEC-14, DEC-16). The legacy `state` still drives the workflow for rollback compatibility; retire it as writer when 0.10 rollback is no longer needed. `fulfilment.test.mjs`. |
+| G-04 | Each service time slot is stored as a listing row. | **closed for customers** (0.11.0) | Providers publish windows; customers browse packages and pick a time; the appointment row is created at booking (DEC-15). The listing row behind an appointment remains internally for bookings and rollback. `fulfilment.test.mjs` › availability. |
 | G-05 | No tax (GST), invoices or credit notes. | open | Stage 3. Needs owner decision O-3 (invoicing entity) and tax advice; model tax lines per order line with HSN/SAC codes. |
 | G-06 | No seller or professional self-onboarding (KYC, bank details, documents). | open | Stage 3. Reuse review states; store documents outside the database. |
 | G-07 | No real payments or split settlement. | open | Stage 4, after O-2. Provider adapter behind payments.mjs; webhooks idempotent by provider event ID. |
@@ -27,7 +27,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 |---|---|---|
 | 1 · Commerce foundation (0.9.0) | Migration ledger; catalogue (categories, products, SKUs, offers); configurable commission; payment aggregate and separated statuses; COREI-style governance and release check. | **delivered** |
 | 2a · Suppliers, search, settings (0.10.0) | Supplier role and authorised multi-distributor offers (DEC-10, DEC-11); search (G-12 partly); admin settings screen (DEC-12). | **delivered** |
-| 2b · Fulfilment and availability (0.11.0) | Shipment/fulfilment records own product progress; service availability table and visit records own service progress (G-03, G-04). | next |
+| 2b · Fulfilment and availability (0.11.0) | Fulfilment and visit records, availability windows, service levels, control tower (G-03 partly, G-04; DEC-14–16). | **delivered** |
 | 3 · Partners, tax and invoices | Seller and professional onboarding (G-06); GST, invoices and credit notes (G-05); inventory locations (G-13). | planned |
 | 4 · Real money | Payment provider adapter and split settlement (G-07); payout files; reconciliation against provider reports. | planned, needs O-2 |
 
@@ -49,4 +49,5 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | ID | Release | Work |
 |---|---|---|
 | MW-1 | 0.9.0 | Stage 1 commerce foundation and COREI-style governance (G-01, G-02, G-03 partly, G-09, G-10, G-11). |
+| MW-3 | 0.11.0 | Stage 2b: fulfilment records, visit records, availability windows, service levels, control tower. |
 | MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |

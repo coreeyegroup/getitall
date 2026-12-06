@@ -86,6 +86,10 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
       (SELECT c.category_id FROM service_category c WHERE c.subject='listing' AND c.subject_id=?1)) AS id`, listingId)?.id ?? null
   }
 
+  const categoryOfPackage = id => get("SELECT category_id FROM service_category WHERE subject='package' AND subject_id=?", id)?.category_id ?? null
+  // Category path names for search over a package (DEC-13).
+  const categoryWords = id => lineage(id).map(item => category(item)?.name ?? '').join(' ')
+
   function requireCategory(id, kind) {
     const found = category(id)
     if (!found || found.kind !== kind || !found.active) fail(400, `Choose an active ${kind} category.`)
@@ -240,6 +244,6 @@ export function createCatalogue({ get, all, run, has, fail, now }) {
     return [brand, ...names].join(' ')
   }
 
-  return { categories, category, lineage, descendants, categoryOfListing, attachSingleListing, backfill, command, sellerProducts,
+  return { categories, category, lineage, descendants, categoryOfListing, categoryOfPackage, categoryWords, attachSingleListing, backfill, command, sellerProducts,
     variants, otherOffers, offerable, searchText, requireCategory, insertProduct, insertSku, text }
 }
