@@ -19,7 +19,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | G-10 | No engineering rulebook, decision or gap register, release check. | **closed** (0.9.0) | `AGENTS.md`, `docs/DECISIONS.md`, this file, `ops/release-check.mjs` in CI. |
 | G-11 | Packaging listed every file by hand; a new module could ship missing. | **closed** (0.9.0) | `ops/package.sh` ships every non-test root module and every migration, and syntax-checks each. |
 | G-12 | Search, product attributes and filters beyond category. | **partly closed** (0.10.0) | Word search over name, description, brand and category (DEC-13), `marketplace.test.mjs` › search. Next: attributes and filters; FTS5 when the trigger in DEC-13 fires. |
-| G-13 | Inventory is one number per listing (no locations or reservations ledger). | open | Stage 3, with multi-location fulfilment. |
+| G-13 | Inventory is one number per listing (no locations or reservations ledger). | **partly closed** (0.14.0) | Locations per distributor and city, append-only stock ledger, ship from a location, promised vs for sale, unexplained changes surfaced (DEC-22). `inventory.test.mjs`. Next: per-location reservations at checkout, nearest-location routing, batches and expiry, cycle-count schedules. |
 
 ## Stages
 
@@ -30,7 +30,7 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | 2b · Fulfilment and availability (0.11.0) | Fulfilment and visit records, availability windows, service levels, control tower (G-03 partly, G-04; DEC-14–16). | **delivered** |
 | 3a · Partner onboarding (0.12.0) | Business profile, PAN/GSTIN, bank account, documents, verification, payout hold (G-06 partly; DEC-17, DEC-18). | **delivered** |
 | 3b · Tax and invoices (0.13.0) | GST rules, invoices, credit notes, commission invoices, payout statements (G-05 partly; DEC-19–21). | **delivered** (O-3 on the recommended default) |
-| 3c · Inventory locations | Stock by location with a reservations ledger (G-13). | planned |
+| 3c · Inventory locations (0.14.0) | Stock by location, append-only stock ledger, promised units, ship from a location (G-13 partly; DEC-22). | **delivered** |
 | 4 · Real money | Payment provider adapter and split settlement (G-07); payout files; reconciliation against provider reports. | planned, needs O-2 |
 
 ## Owner decisions still open
@@ -54,4 +54,5 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | MW-3 | 0.11.0 | Stage 2b: fulfilment records, visit records, availability windows, service levels, control tower. |
 | MW-4 | 0.12.0 | Stage 3a: partner onboarding and verification, payout hold after a bank change. |
 | MW-5 | 0.13.0 | Stage 3b: GST rules, invoices, credit notes, commission invoices, payout statements. |
+| MW-6 | 0.14.0 | Stage 3c: stock locations, stock ledger, ship from a location. |
 | MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |

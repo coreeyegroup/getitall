@@ -27,6 +27,7 @@ import { createFulfilment } from './fulfilment.mjs'
 import { createAvailability } from './availability.mjs'
 import { createPartners } from './partners.mjs'
 import { createTaxes } from './taxes.mjs'
+import { createInventory } from './inventory.mjs'
 
 const dbMigration = readFileSync(new URL('./db/001-foundation.sql', import.meta.url), 'utf8')
 const productMigration = readFileSync(new URL('./db/002-product-pilot.sql', import.meta.url), 'utf8')
@@ -121,6 +122,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
   const fulfilment = createFulfilment({ get, all, run, fail, now, has })
   const availability = createAvailability({ get, all, run, fail, now })
   const taxes = createTaxes({ get, all, run, fail, now, catalogue })
+  const inventory = createInventory({ get, all, run, transaction, fail, now, has })
   const partners = createPartners({ get, all, run, transaction, fail, now,
     documentDir: documentDir ?? (path === ':memory:' ? mkdtempSync(join(tmpdir(), 'getitall-documents-')) : join(dirname(path), 'documents')) })
   transaction(() => {
@@ -130,6 +132,7 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     payments.reconcile()
     fulfilment.backfill()
     taxes.backfill()
+    inventory.backfill()
   })
 
   function audit(actor, city, id, action, detail) {
@@ -208,11 +211,12 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
     rollout,
     accounts: createAccounts({ get,all,run,transaction,key:sessionKey,fail,now,minPasswordLength,adminEligible:actor => dashboard.choices(actor).includes('admin') }),
     dashboard,
-    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment, partners, taxes }),
+    product: createProductPilot({ get, all, run, transaction, has, fail, now, intake: rollout.gate, catalogue, commission, payments, fulfilment, partners, taxes, inventory }),
     service,
     fulfilment,
     partners,
     taxes,
+    inventory,
     actors: () => all('SELECT * FROM actor ORDER BY id'),
     organizations: () => all('SELECT id,name FROM organization ORDER BY name'),
     cities: () => all('SELECT * FROM city ORDER BY id'),
@@ -419,6 +423,8 @@ export function createStore(path, sessionKey, now = Date.now, minPasswordLength 
         }
         run('UPDATE sale SET state=? WHERE id=?', to, id)
         audit(actor, sale.city_id, id, action, to)
+        // Legacy product sales move stock too: the stock ledger records the shipment (DEC-22).
+        if (sale.kind === 'product') inventory.sync(sale.listing_id)
         return true
       })
     },
