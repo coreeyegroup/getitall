@@ -6,6 +6,12 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## Invoice models (0.16.0)
+
+Platform settings › GST and invoicing › Invoice model chooses, per city and category, who invoices the customer: GST
+law per line (default), the platform as the partner's agent, or the platform buying and reselling. Each order keeps
+the model of its first invoice. Decision DEC-26; confirm each model with a chartered accountant before live use.
+
 ## Stage 4 real payments, sandbox (0.15.0)
 
 Razorpay Route, Cashfree Easy Split, PayU Split Payments, Juspay, a nodal or escrow bank account and the simulator all

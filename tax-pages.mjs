@@ -20,6 +20,7 @@ const FLAG_TEXT = {
   platform_gstin_missing: 'Platform GSTIN not set', hsn_missing: 'HSN/SAC code missing', no_tax_rule: 'No tax rule for the category',
   city_state_missing: 'City has no GST state', eco_9_5: 'GST paid by the platform (s.9(5))',
 }
+const MODEL_TEXT = { law: 'GST law per line', agent: 'Platform as the partner\'s agent', reseller: 'Platform buys and resells' }
 const percent = bps => (bps / 100).toFixed(2).replace(/\.00$/, '') + '%'
 
 export function taxPages({ escape, form, money, date }) {
@@ -44,7 +45,7 @@ export function taxPages({ escape, form, money, date }) {
         · State code ${escape(doc.issuer_state)}</dd>
       <dt>Issued to</dt><dd>${escape(doc.recipient_name)}${doc.recipient_gstin ? '<br>GSTIN: ' + escape(doc.recipient_gstin) : ''}</dd>
       <dt>Place of supply</dt><dd>State code ${escape(doc.place_state)}</dd>
-      ${doc.reason ? `<dt>Reason</dt><dd>${escape(doc.reason)}</dd>` : ''}</dl>
+      ${doc.reason ? `<dt>${doc.kind === 'credit_note' ? 'Reason' : 'Note'}</dt><dd>${escape(doc.reason)}</dd>` : ''}</dl>
       ${doc.kind === 'bill_of_supply' ? '<p>Issued by a supplier not registered for GST: no tax is charged.</p>' : ''}
       ${doc.flags.includes('eco_9_5') ? '<p>Tax on this supply is paid by the electronic commerce operator under section 9(5) of the CGST Act.</p>' : ''}
       <div class="table"><table><thead><tr><th>#</th><th>Description</th><th>HSN/SAC</th><th>Qty</th><th>Taxable value</th><th>GST rate</th>
@@ -65,16 +66,25 @@ export function taxPages({ escape, form, money, date }) {
         <tr><th>GST the platform pays on these services (s.9(5))</th><td>${sign}${m(row.eco_gst)}</td></tr>`
     return `<dl><dt>Number</dt><dd>${escape(row.number)}</dd><dt>Date</dt><dd>${date(row.issued_ms)}</dd>
       <dt>Partner</dt><dd>${escape(row.partner.name)}${row.partner.gstin ? ' · GSTIN ' + escape(row.partner.gstin) : ''}</dd>
+      <dt>Invoice model</dt><dd>${escape(MODEL_TEXT[row.model] ?? row.model)}</dd>
       <dt>For</dt><dd><a href="/${row.subject_kind === 'product_order' ? 'product-orders' : 'service-bookings'}/${escape(row.subject_id)}">${row.subject_kind === 'product_order' ? 'Product order' : 'Service booking'}</a></dd></dl>
       <div class="table"><table><tbody>
         <tr><th>Customer paid (invoices)</th><td>${m(row.sales)}</td></tr>
         <tr><th>Refunded (credit notes)</th><td>−${m(row.refunds)}</td></tr>
-        <tr><th>Marketplace commission (incl. GST)</th><td>−${m(row.commission)}${row.commissionInvoice ? ` · <a href="/tax-document/${escape(row.commissionInvoice.id)}">${escape(row.commissionInvoice.number)}</a>` : ''}</td></tr>
+        <tr><th>${row.model === 'reseller' ? 'Platform margin (reseller model: no commission invoice)' : 'Marketplace commission (incl. GST)'}</th><td>−${m(row.commission)}${row.commissionInvoice ? ` · <a href="/tax-document/${escape(row.commissionInvoice.id)}">${escape(row.commissionInvoice.number)}</a>` : ''}</td></tr>
         ${deducted ? statutory('−') : ''}
         <tr><th>Paid out</th><td><strong>${m(row.payout)}</strong></td></tr></tbody></table></div>
       ${deducted ? '<p class="status">TCS and TDS were kept back from this payout and are reported to the partner for credit; s.9(5) GST is the platform\'s to pay.</p>'
         : `<h2>Statutory amounts (computed, not deducted: this payout was prepared before 0.15.0)</h2>
-      <div class="table"><table><tbody>${statutory('')}</tbody></table></div>`}`
+      <div class="table"><table><tbody>${statutory('')}</tbody></table></div>`}
+      ${row.purchase ? `<h2>Purchase invoice expected from the partner</h2>
+      <p>Under the reseller model the partner sells to the platform; the partner issues this invoice to the platform, which
+        matches it against this expectation before claiming input tax credit.</p>
+      <div class="table"><table><thead><tr><th>Item</th><th>HSN/SAC</th><th>GST</th><th>Taxable</th><th>CGST</th><th>SGST</th><th>IGST</th><th>Total</th></tr></thead><tbody>
+        ${JSON.parse(row.purchase.lines).map(line => `<tr><td>${escape(line.description)}</td><td>${escape(line.hsn_sac || '—')}</td><td>${percent(line.rate_bps)}</td>
+          <td>${m(line.taxable)}</td><td>${m(line.cgst)}</td><td>${m(line.sgst)}</td><td>${m(line.igst)}</td><td>${m(line.total)}</td></tr>`).join('')}
+        <tr><th>Total</th><td></td><td></td><td>${m(row.purchase.taxable)}</td><td>${m(row.purchase.cgst)}</td><td>${m(row.purchase.sgst)}</td>
+          <td>${m(row.purchase.igst)}</td><td><strong>${m(row.purchase.total)}</strong></td></tr></tbody></table></div>` : ''}`
   }
 
   function overview(record) {
@@ -107,10 +117,26 @@ export function taxPages({ escape, form, money, date }) {
             ${rule.kind === 'service' ? `<option value="eco_9_5"${r.liability === 'eco_9_5' ? ' selected' : ''}>Platform, s.9(5) (unless provider is registered)</option>` : ''}</select></label>` +
           field('Note', 'note', '', 'maxlength="200"'), { category: rule.id })}</li>`
     }).join('')
+    const scope = (id, list, any) => id ? escape(list.find(item => item.id === id)?.name ?? id) : any
+    const models = [...tax.models, { city_id: '', category_id: '', model: 'law', active: 1, note: 'Built-in default when no rule matches' }]
+      .map(item => `<tr><td>${scope(item.city_id, tax.cities, 'Any city')}</td><td>${scope(item.category_id, tax.rules, 'Any category')}</td>
+        <td>${escape(MODEL_TEXT[item.model])}</td><td>${item.active ? 'active' : 'withdrawn'}</td><td>${escape(item.note ?? '')}</td></tr>`).join('')
+    const options = (list, any) => `<option value="">${any}</option>` + list.map(item => `<option value="${escape(item.id)}">${escape(item.kind ? item.kind + ' · ' : '')}${escape(item.name)}</option>`).join('')
     return `<section><h2>GST and invoicing</h2>
-      <p>Who issues invoices follows GST law per line (DEC-19): distributors invoice goods, providers invoice services, the platform
-        invoices notified home services under s.9(5) and its own commission. Seeded codes and rates are synthetic: confirm them with a
-        chartered accountant.</p>
+      <h3>Invoice model</h3>
+      <p>Choose who invoices the customer, for any city, any category, or both (the most specific rule wins). Each order or booking keeps
+        the model it was first invoiced under. GST law per line: distributors invoice goods, providers invoice services, the platform
+        invoices notified home services under s.9(5) and its own commission. Agent: the platform issues each invoice in the seller's or
+        provider's name, on their behalf. Reseller: the platform buys from the partner and invoices the customer itself; the partner
+        invoices the platform, and there is no commission invoice, TCS or s.194-O TDS. Confirm the model with a chartered accountant
+        before live use.</p>
+      <div class="table"><table><thead><tr><th>City</th><th>Category</th><th>Model</th><th>Status</th><th>Note</th></tr></thead><tbody>${models}</tbody></table></div>
+      ${act('set_invoice_model', 'Save invoice model', `<label>City<select name="city">${options(tax.cities, 'Any city')}</select></label>
+        <label>Category<select name="category">${options(tax.rules, 'Any category')}</select></label>
+        <label>Model<select name="model"><option value="law">GST law per line</option><option value="agent">Platform as the partner's agent</option>
+          <option value="reseller">Platform buys and resells</option></select></label>
+        <label>Status<select name="active"><option value="1">active</option><option value="0">withdrawn</option></select></label>` + field('Note', 'note', '', 'maxlength="200"'))}
+      <p>Seeded codes and rates are synthetic: confirm them with a chartered accountant.</p>
       <h3>Platform tax profile</h3>${act('set_tax_profile', 'Save tax profile', field('Legal name', 'legal_name', p.legal_name, 'required maxlength="120"') +
         field('GSTIN', 'gstin', p.gstin, 'maxlength="15"') + field('State code', 'state_code', p.state_code, 'required maxlength="2" pattern="[0-9]{2}"') +
         field('Address', 'address', p.address, 'required maxlength="300"') + field('Commission SAC', 'commission_sac', p.commission_sac, 'required pattern="[0-9]{4,8}"') +
