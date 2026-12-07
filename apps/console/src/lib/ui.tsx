@@ -5,9 +5,10 @@
  *   pulling in a component framework the team would then have to keep up to date.
  * Purpose: `useLoad` (fetch with reload), `ErrorNote`, `Field`, `Dialog`, `Badge`, `when` (date), `Empty`.
  * Must never: swallow an API error, or render HTML from data (React escapes all text).
- * Dependencies: react, ./api. Consumers: every console screen.
+ * Dependencies: react, next/navigation, ./api. Consumers: every console screen.
  */
 'use client';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Problem } from './api';
 
@@ -100,15 +101,20 @@ export function useAction() {
   return { busy, error, run, setError };
 }
 
-/** Reads one query-string parameter once on the client (static export has no server to read it). */
+/**
+ * One query-string parameter, kept in step with client-side navigation (a search result for the screen already open
+ * changes only the query). Needs a <Suspense> boundary above it (the Shell provides one) for the static export.
+ */
 export function useQueryParam(name: string): [string | null, (value: string | null) => void] {
-  const [value, setValue] = useState<string | null>(null);
-  useEffect(() => { setValue(new URLSearchParams(window.location.search).get(name)); }, [name]);
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const value = params.get(name);
   const update = useCallback((next: string | null) => {
-    const url = new URL(window.location.href);
-    if (next) url.searchParams.set(name, next); else url.searchParams.delete(name);
-    window.history.replaceState(null, '', url);
-    setValue(next);
-  }, [name]);
+    const search = new URLSearchParams(params.toString());
+    if (next) search.set(name, next); else search.delete(name);
+    const text = search.toString();
+    router.replace(`${pathname}${text ? `?${text}` : ''}`, { scroll: false });
+  }, [name, params, pathname, router]);
   return [value, update];
 }

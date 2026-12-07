@@ -178,8 +178,24 @@ try {
   await owner.getByRole('button', { name: 'Filter' }).click();
   await owner.getByRole('cell', { name: 'settings.value.changed' }).first().waitFor();
   await shot(owner, 'audit');
-  await owner.getByPlaceholder('Search places, people, roles, settings').fill('beng');
-  await owner.getByRole('link', { name: /Bengaluru/ }).first().waitFor();
+  // Search jumps to a record even on the screen already open (the query string alone changes).
+  await owner.getByRole('navigation').getByRole('link', { name: 'People and access' }).click();
+  await owner.getByRole('cell', { name: 'City Lead' }).click();
+  await owner.getByRole('heading', { name: 'City Lead', exact: true }).waitFor();
+  await owner.getByPlaceholder('Search places, people, roles, settings').fill('Second');
+  await owner.locator('.results').getByRole('link', { name: /Second Admin/ }).click();
+  await owner.getByRole('heading', { name: 'Second Admin', exact: true }).waitFor();
+
+  // A city manager starts Places at their own city and can open what is inside it.
+  const lead = await newPage();
+  await logIn(lead, '9000000002', 'City Lead');
+  await lead.getByRole('navigation').getByRole('link', { name: 'Places' }).click();
+  await lead.getByRole('link', { name: 'Bengaluru' }).click();
+  await lead.getByRole('heading', { name: 'Bengaluru', exact: true }).waitFor();
+  await lead.getByRole('link', { name: 'HSR Layout' }).click();
+  await lead.getByRole('heading', { name: 'HSR Layout', exact: true }).waitFor();
+  check(await lead.getByRole('button', { name: 'India' }).count() === 0, 'places above the scope are not offered');
+  await shot(lead, 'city-manager-places');
 
   await owner.getByRole('button', { name: 'Log out' }).click();
   await owner.waitForURL('**/console/login/');

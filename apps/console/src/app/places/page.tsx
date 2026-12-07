@@ -11,7 +11,7 @@
  */
 'use client';
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, holds, query, type Place } from '../../lib/api';
+import { api, holds, query, type Me, type Place } from '../../lib/api';
 import { Shell, useConsole } from '../../lib/shell';
 import { Badge, Dialog, Empty, ErrorNote, Field, useAction, useLoad, useQueryParam, when } from '../../lib/ui';
 
@@ -34,7 +34,11 @@ function Places() {
     () => api.get<{ data: Place[] }>(`/geography/nodes${query(place ? { parentId: place.id, limit: 500 } : { limit: 500 })}`).then((r) => r.data),
     [place?.id],
   );
-  const rows = (children.data ?? []).filter((p) => (place ? true : !children.data?.some((other) => other.id === p.parentId)));
+  // Readers scoped to a state, city or area start at their own places: the list also returns the places above them
+  // (for context), but those cannot be opened.
+  const roots = readableRoots(me);
+  const rows = (children.data ?? []).filter((p) =>
+    place ? true : roots === 'all' ? !children.data?.some((other) => other.id === p.parentId) : roots.includes(p.id));
   const [adding, setAdding] = useState(false);
   const canManage = holds(me, 'geography:manage');
   const refresh = () => { selected.reload(); children.reload(); reloadPlaces(); };
@@ -77,14 +81,23 @@ function Places() {
   );
 }
 
+/** 'all' for platform-wide readers, otherwise the places where my geography:read assignments start. */
+function readableRoots(me: Me): 'all' | string[] {
+  const scopes = me.assignments.filter((a) => a.permissions.includes('geography:read')).map((a) => a.scopeNodeId);
+  return scopes.includes(null) ? 'all' : (scopes as string[]);
+}
+
 function Breadcrumbs({ place, onSelect }: { place: Place | null; onSelect: (id: string | null) => void }) {
-  const { places } = useConsole();
+  const { me, places } = useConsole();
   const byId = new Map(places.map((p) => [p.id, p]));
+  const roots = readableRoots(me);
+  // Places above my scope are shown for context but cannot be opened.
+  const firstOpen = place ? (roots === 'all' ? 0 : place.path.findIndex((id) => roots.includes(id))) : 0;
   return (
     <div className="crumbs">
       <button className="link" onClick={() => onSelect(null)}>All places</button>
-      {place?.path.map((id) => (
-        <span key={id}>› {id === place.id ? <b>{place.name}</b> : <button className="link" onClick={() => onSelect(id)}>{byId.get(id)?.name ?? '…'}</button>}</span>
+      {place?.path.map((id, index) => (
+        <span key={id}>› {id === place.id ? <b>{place.name}</b> : index < firstOpen ? <span>{byId.get(id)?.name ?? '…'}</span> : <button className="link" onClick={() => onSelect(id)}>{byId.get(id)?.name ?? '…'}</button>}</span>
       ))}
     </div>
   );

@@ -11,7 +11,7 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, holds, Problem, query, type Me, type Place } from './api';
 import { ErrorNote } from './ui';
 
@@ -117,7 +117,7 @@ export function Shell({ title, actions, children }: { title: string; actions?: R
           </header>
           <main className="content">
             <div className="page-head"><h1>{title}</h1>{actions ? <div className="actions">{actions}</div> : null}</div>
-            {children}
+            <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
           </main>
         </div>
       </div>
