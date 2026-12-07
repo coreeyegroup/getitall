@@ -43,6 +43,12 @@ and approval model.
   Phase 1 (documented in SERVER_SETUP.md then).
 - Cost to reverse: low for the provider (adapter), high for the permission model (it is the product).
 
+## Update, 7 Dec 2026 (DEC-29)
+
+Phase 1 shipped phone codes plus authenticator-app second factor for staff inside the identity module; OpenID
+Connect single sign-on (Keycloak by default) is deferred until Core Eye has a company identity provider, and plugs
+into the same sessions.
+
 ## Revisit when
 
 Staff count or compliance needs (SAML with corporate customers, audit certifications) make a managed identity

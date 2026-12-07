@@ -40,3 +40,11 @@ test('release info comes from VERSION and REVISION', () => {
 test('passwords are removed before logging', () => {
   assert.equal(redactUrl('postgresql://user:secret@host:5432/db'), 'postgresql://user:***@host:5432/db');
 });
+
+test('secret key and messaging settings are validated', () => {
+  assert.equal(loadEnv({ GETITALL_SECRET_KEY: Buffer.alloc(32, 1).toString('base64') }).secretKey?.length, 32);
+  assert.throws(() => loadEnv({ GETITALL_SECRET_KEY: 'c2hvcnQ=' }), /32 bytes/);
+  assert.throws(() => loadEnv({ MESSAGING_PROVIDER: 'memory' }), /tests only/);
+  assert.equal(loadEnv({ GETITALL_ENV: 'test', MESSAGING_PROVIDER: 'memory' }).messagingProvider, 'memory');
+  assert.throws(() => loadEnv({ MESSAGING_PROVIDER: 'webhook', MESSAGING_WEBHOOK_URL: 'http://x' }), /https/);
+});

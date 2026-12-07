@@ -1,6 +1,6 @@
 {
   "name": "getitall",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "private": true,
   "description": "GETITALL platform monorepo (rebuild). The 0.16 build at the repository root keeps its own files until it is replaced.",
   "license": "UNLICENSED",
@@ -10,6 +10,7 @@
   "workspaces": [
     "packages/env",
     "packages/db",
+    "packages/permissions",
     "apps/api",
     "apps/worker"
   ],

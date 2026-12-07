@@ -57,6 +57,12 @@ ENV
   umask 022
   echo "Created $settings with defaults (no database yet)."
 fi
+# Phase 1: a 32-byte key encrypts staff authenticator secrets and peppers login codes. Created once, never printed;
+# losing it means every staff member sets up their authenticator again (bash ./getitall platform admin reset-mfa).
+if ! grep -q '^GETITALL_SECRET_KEY=' "$settings"; then
+  printf '\n# Added by the 0.19.0 deploy. Keep secret; back it up with the database backups.\nGETITALL_SECRET_KEY=%s\n' "$(head -c 32 /dev/urandom | base64 -w0)" >> "$settings"
+  echo "Added GETITALL_SECRET_KEY to $settings."
+fi
 set -a; . "$settings"; set +a
 port="${PORT:-18990}"
 host="${HOST:-127.0.0.1}"
@@ -112,9 +118,12 @@ if [[ ! -d "$release" ]]; then
     chmod 0755 "$stage/bin/$app"
   done
   printf '#!/bin/bash\nexport GETITALL_RELEASE_DIR=%q\nexec %q %q "$@"\n' "$release" "$runtime/bin/node" "$release/packages/db/dist/cli.js" > "$stage/bin/db"
+  # Server administration (bootstrap the first owner, break-glass grants); reads the settings file, so root only.
+  printf '#!/bin/bash\nset -a; . %q; set +a\nexport GETITALL_RELEASE_DIR=%q\nexec %q %q "$@"\n' "$settings" "$release" "$runtime/bin/node" "$release/apps/api/dist/admin.js" > "$stage/bin/admin"
   chmod 0755 "$stage/bin/db"
   for unit in "${units[@]}"; do [[ -f "$stage/infra/systemd/$unit" ]] || die "release has no infra/systemd/$unit."; done
   chmod -R go-w,a+rX "$stage"
+  chmod 0700 "$stage/bin/admin"
   mv -T "$stage" "$release"
 fi
 version="$(cat "$release/VERSION")"

@@ -10,6 +10,9 @@ case "${1:-}" in
     case "${2:-}" in
       install|update) [[ $# == 2 ]] || exit 2; deploy=scripts/deploy.sh ;;
       rollback) [[ $# -le 3 ]] || exit 2; exec sudo bash ./scripts/rollback.sh "${@:3}" ;;
+      admin)
+        sudo test -x /opt/getitall-platform/current/bin/admin || { echo 'Run bash ./getitall platform update first.' >&2; exit 1; }
+        exec sudo /opt/getitall-platform/current/bin/admin "${@:3}" ;;
       status)
         systemctl is-active getitall-api.service getitall-worker.service || true
         port="$(sudo sed -n 's/^PORT=//p' /etc/getitall-platform/platform.env 2>/dev/null || true)"

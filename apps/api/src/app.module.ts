@@ -4,7 +4,8 @@
  * Why it exists: every business module (identity, geography, settings, catalogue, orders, ...) plugs in here, so
  *   the whole platform runs as one process with one deploy, while each module keeps its own boundary.
  * Purpose: provide the validated settings, the release info and (when configured) the PostgreSQL pool to every
- *   module, and close the pool on shutdown.
+ *   module; register the platform-core services and controllers (Phase 1), the global login guard and the
+ *   problem-details error filter; close the pool on shutdown.
  * Must never: hold business rules, or create a second database pool per module.
  * Dependencies: @nestjs/common, @getitall/env, @getitall/db. Consumers: main.ts, tests.
  */
@@ -12,8 +13,24 @@ import { DynamicModule, Inject, Module, OnApplicationShutdown, Optional } from '
 import type { ReleaseInfo, RuntimeEnv } from '@getitall/env';
 import { createPool } from '@getitall/db';
 import type { Pool } from 'pg';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { HealthController } from './health.controller';
 import { DB_POOL, RELEASE, RUNTIME_ENV } from './tokens';
+import { AccessService } from './core/access.service';
+import { AuthGuard } from './core/auth.guard';
+import { DbService } from './core/db.service';
+import { ProblemFilter } from './core/errors';
+import { AuditService } from './audit/audit.service';
+import { ApprovalsService } from './approvals/approvals.service';
+import { GeographyService } from './geography/geography.service';
+import { AuthService } from './identity/auth.service';
+import { IdentityService } from './identity/identity.service';
+import { MessagingService } from './messaging/messaging.service';
+import { SearchService } from './search/search.service';
+import { SettingsService } from './settings/settings.service';
+import {
+  ApprovalsController, AuditController, AuthController, GeographyController, IdentityController, SearchController, SettingsController,
+} from './platform.controllers';
 
 @Module({})
 export class AppModule implements OnApplicationShutdown {
@@ -22,8 +39,12 @@ export class AppModule implements OnApplicationShutdown {
   static forRoot(env: RuntimeEnv, release: ReleaseInfo): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController],
+      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController],
       providers: [
+        DbService, AccessService, AuditService, ApprovalsService, GeographyService, SettingsService, IdentityService,
+        MessagingService, AuthService, SearchService,
+        { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_FILTER, useClass: ProblemFilter },
         { provide: RUNTIME_ENV, useValue: env },
         { provide: RELEASE, useValue: release },
         { provide: DB_POOL, useValue: env.databaseUrl ? createPool(env.databaseUrl, 'getitall-api') : null },

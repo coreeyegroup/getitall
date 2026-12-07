@@ -3,6 +3,9 @@
 /modules/finance/       @coreeyegroup
 /modules/identity/      @coreeyegroup
 /packages/permissions/  @coreeyegroup
+/apps/api/src/identity/ @coreeyegroup
+/apps/api/src/approvals/ @coreeyegroup
+/apps/api/src/core/     @coreeyegroup
 /db/migrations/         @coreeyegroup
 /packages/db/           @coreeyegroup
 /infra/                 @coreeyegroup

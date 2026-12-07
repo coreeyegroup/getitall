@@ -6,6 +6,12 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## New platform, Build Phase 1 back end (0.19.0)
+
+Login, people, departments, roles and scoped permissions with maker-checker, the geography tree, the settings engine
+and the audit log, on PostgreSQL. Setup: [SERVER_SETUP.md](docs/rebuild/SERVER_SETUP.md) sections 4 and 4a; status:
+[PHASE1.md](docs/rebuild/PHASE1.md); endpoints: [API_CONTRACT.md](docs/rebuild/API_CONTRACT.md).
+
 ## New platform, Build Phase 0 (0.18.0)
 
 The rebuilt application starts here, running beside the 0.16 build: `apps/api`, `apps/worker`, `packages/`,
