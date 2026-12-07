@@ -670,12 +670,17 @@ export class PartnersService implements OnModuleInit {
   async offersForItem(actor: Actor, itemId: string, nodeId?: string) {
     if (!this.access.holdsAnywhere(actor, 'partners:read')) throw forbidden();
     const { rows } = await this.db.pool.query(
-      `select o.id, o.partner_id as "partnerId", p.number as "partnerNumber", coalesce(p.trade_name, p.legal_name) as "partnerName", p.status as "partnerStatus", o.node_id as "nodeId", n.name as "nodeName",
+      `select o.id, o.partner_id as "partnerId", p.number as "partnerNumber", coalesce(p.trade_name, p.legal_name) as "partnerName", p.status as "partnerStatus", hn.path as "homePath", o.node_id as "nodeId", n.name as "nodeName",
               o.price_list_id as "priceListId", l.name as "priceListName", o.min_order_qty as "minOrderQty", o.lead_time_hours as "leadTimeHours", o.status, o.version
-         from partners.offers o join partners.partners p on p.id = o.partner_id left join geography.nodes n on n.id = o.node_id left join pricing.price_lists l on l.id = o.price_list_id
+         from partners.offers o join partners.partners p on p.id = o.partner_id join geography.nodes hn on hn.id = p.home_node_id
+         left join geography.nodes n on n.id = o.node_id left join pricing.price_lists l on l.id = o.price_list_id
         where o.item_id = $1 and o.status <> 'retired' order by p.legal_name`, [itemId]);
-    const here = nodeId ? await this.offersAt(this.db.pool, itemId, nodeId) : null;
-    return { data: rows, here };
+    // Only partners in the caller's places, like the partner list and file.
+    const visible = rows.filter((r) => this.access.can(actor, 'partners:read', { path: r.homePath }));
+    const allowed = new Set(visible.map((r) => r.partnerId as string));
+    const all = nodeId ? await this.offersAt(this.db.pool, itemId, nodeId) : null;
+    const here = all ? { eligible: all.eligible.filter((o) => allowed.has(o.partnerId)), blocked: all.blocked.filter((o) => allowed.has(o.partnerId)) } : null;
+    return { data: visible.map(({ homePath: _p, ...r }) => r), here };
   }
 
   /**
@@ -686,9 +691,9 @@ export class PartnersService implements OnModuleInit {
    */
   async offersAt(db: Db, itemId: string, nodeId: string, at = new Date()): Promise<{ eligible: EligibleOffer[]; blocked: Array<{ offerId: string; partnerId: string; partnerName: string; reasons: string[] }> }> {
     const offers = (await db.query(
-      `select o.id, o.partner_id as "partnerId", p.number, coalesce(p.trade_name, p.legal_name) as "partnerName", p.status as "partnerStatus", p.types, o.node_id as "nodeId",
+      `select o.id, o.partner_id as "partnerId", p.number, coalesce(p.trade_name, p.legal_name) as "partnerName", p.status as "partnerStatus", p.check_status as "checkStatus", p.types, o.node_id as "nodeId",
               o.price_list_id as "priceListId", o.min_order_qty as "minOrderQty", o.lead_time_hours as "leadTimeHours", o.created_at as "createdAt"
-         from partners.offers o join partners.partners p on p.id = o.partner_id where o.item_id = $1 and o.status = 'active'`, [itemId])).rows;
+         from partners.offers o join partners.partners p on p.id = o.partner_id where o.item_id = $1 and o.status = 'active' order by o.created_at, o.id`, [itemId])).rows;
     if (!offers.length) return { eligible: [], blocked: [] };
     const target = await this.access.target(nodeId, db);
     const place = (await db.query(`select pincodes from geography.nodes where id = $1`, [nodeId])).rows[0];
@@ -709,6 +714,7 @@ export class PartnersService implements OnModuleInit {
       if (o.nodeId && !target.path.includes(o.nodeId)) continue; // an offer for another place
       const reasons: string[] = [];
       if (o.partnerStatus !== 'active') reasons.push(`the partner is ${o.partnerStatus === 'applicant' ? 'not activated yet' : o.partnerStatus}`);
+      else if (o.checkStatus !== 'verified') reasons.push(`the partner's changed business details ${o.checkStatus === 'rejected' ? 'were rejected' : 'are waiting for verification'}`);
       if (!typeFits(o.types, item.kind)) reasons.push(`a ${o.types.map((t: PartnerType) => TYPE_LABEL[t]).join(' and ')} cannot offer ${item.kind}s`);
       const depth = coverageDepth(coverage.rows.filter((c) => c.partnerId === o.partnerId), target.path, place?.pincodes ?? []);
       if (depth === null) reasons.push('the partner does not cover this place');

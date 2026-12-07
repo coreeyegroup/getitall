@@ -290,6 +290,19 @@ test('Phase 2 partners: verification by part, activation, agreements, offers, ra
   assert.equal((await call(mysOfficer, 'GET', `/partners/${dist.id}`)).status, 403);
   assert.equal((await ok(call(mysOfficer, 'GET', '/partners'))).data.length, 0);
   assert.equal((await call(mysOfficer, 'POST', '/partners', { legalName: 'Elsewhere Traders', constitution: 'proprietor', types: ['distributor'], homeNodeId: blr.id })).status, 403);
+  assert.deepEqual((await ok(call(mysOfficer, 'GET', `/partners/offers?itemId=${rice.id}&nodeId=${hsr.id}`))), { data: [], here: { eligible: [], blocked: [] } }, 'offers outside the scope stay hidden');
+  assert.equal((await ok(call(owner, 'GET', `/partners/offers?itemId=${rice.id}&nodeId=${hsr.id}`))).here.eligible.length, 1);
+  // Overlapping offers on one price list: one is chosen the same way every time (the smaller minimum here).
+  await ok(call(owner, 'POST', `/partners/${supplier.id}/offers`, { itemId: rice.id, nodeId: hsr.id, priceListId: supList.id, minOrderQty: 5 }), 201);
+  for (let i = 0; i < 3; i++) assert.equal((await resolve({ variantId: riceVariant.id, nodeId: hsr.id, quantity: 2 })).available, true);
+  // Changed business details stop the partner's offers until they are verified again.
+  const supNow = await ok(call(owner, 'GET', `/partners/${supplier.id}`));
+  await ok(call(owner, 'PATCH', `/partners/${supplier.id}`, { version: supNow.version, legalName: 'Royal Grains Foods Private Limited' }));
+  const afterChange = await resolve({ variantId: riceVariant.id, nodeId: hsr.id, quantity: 2 });
+  assert.equal(afterChange.source.sellerName, 'GETITALL');
+  assert.ok(afterChange.offers.blocked.some((b: Json) => b.reasons.includes("the partner's changed business details are waiting for verification")));
+  await ok(call(checker, 'POST', `/partners/parts/business/${supplier.id}/decide`, { decision: 'verified', reason: 'New name on the certificate' }));
+  assert.equal((await resolve({ variantId: riceVariant.id, nodeId: hsr.id, quantity: 2 })).source.sellerName, 'Royal Grains Foods Private Limited');
   // Partner types can be closed per place.
   await ok(call(owner, 'POST', '/settings/changes', { key: 'partners.centres_allowed', scopeNodeId: mys.id, value: false }), 201);
   assert.match((await call(mysOfficer, 'POST', '/partners', { legalName: 'Mysuru Hub', constitution: 'company', types: ['centre'], homeNodeId: mys.id })).body.detail, /not open for applications/);

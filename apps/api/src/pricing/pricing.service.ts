@@ -421,7 +421,14 @@ export class PricingService implements OnModuleInit {
     // 2. Price lists that target this buyer, cover this place and are valid now, with a line for this variant: GETITALL's
     //    own lists, and the lists of partners whose offer may sell here.
     const offers = await this.partners.offersAt(db, facts.itemId, input.nodeId, at);
-    const offerByList = new Map(offers.eligible.filter((o) => o.priceListId).map((o) => [o.priceListId as string, o]));
+    // One offer per price list: when a partner has overlapping offers on the same list (everywhere covered and one
+    // place), the most specific place wins, then the smaller minimum order, then the older offer.
+    const offerByList = new Map<string, (typeof offers.eligible)[number]>();
+    for (const o of offers.eligible) {
+      if (!o.priceListId) continue;
+      const kept = offerByList.get(o.priceListId);
+      if (!kept || o.depth > kept.depth || (o.depth === kept.depth && o.minOrderQty < kept.minOrderQty)) offerByList.set(o.priceListId, o);
+    }
     const offerSummary = { eligible: offers.eligible.map((o) => ({ partnerId: o.partnerId, partnerName: o.partnerName, priceListId: o.priceListId, minOrderQty: o.minOrderQty, leadTimeHours: o.leadTimeHours })), blocked: offers.blocked };
     for (const b of offers.blocked) steps.push(`Offer from ${b.partnerName} cannot sell here: ${b.reasons.join('; ')}.`);
     const rows = (await db.query(
