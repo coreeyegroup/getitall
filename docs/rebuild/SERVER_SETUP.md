@@ -155,8 +155,9 @@ database and check it (the quality gate asks for one drill per phase):
 ```bash
 sudo ls -1t /var/backups/getitall-platform/ | head
 sudo -u postgres createdb -p 5435 --owner getitall getitall_restore_check
-sudo -u postgres /usr/lib/postgresql/18/bin/pg_restore -p 5435 --no-owner --role=getitall \
-  --dbname=getitall_restore_check /var/backups/getitall-platform/<file>.dump
+# The backup folder stays root-only (0700): root reads the file and pipes it to pg_restore running as postgres.
+sudo cat /var/backups/getitall-platform/<file>.dump \
+  | sudo -u postgres /usr/lib/postgresql/18/bin/pg_restore -p 5435 --no-owner --role=getitall --dbname=getitall_restore_check
 sudo -u postgres psql -p 5435 getitall_restore_check -c 'select * from platform_release_log order by id desc limit 5'
 sudo -u postgres dropdb -p 5435 getitall_restore_check
 ```

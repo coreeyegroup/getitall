@@ -9,7 +9,7 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
   database password was changed to one containing "@". The application accepted the URL, but pg_dump reads the
   password only up to the first "@". The deploy now passes the connection to pg_dump as PG* variables parsed exactly
   as the application parses `DATABASE_URL` (`bin/db libpq-env`), so any password works with or without
-  percent-encoding; the values never reach the terminal. The restore drill uses the local socket (no password).
+  percent-encoding; the values never reach the terminal. The restore drill uses the local socket (no password); root pipes the backup in, so the backup folder stays root-only.
 - New: `bash ./getitall platform domain console.getitall.in` publishes the console and API over HTTPS through the
   server's Caddy, beside the 0.16 sites (DEC-31, MW-13). It refuses a host name another Caddy site already serves,
   validates the whole configuration before switching, keeps a backup, restores it if Caddy rejects the reload, and
