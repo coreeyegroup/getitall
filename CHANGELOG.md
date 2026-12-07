@@ -4,6 +4,34 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.18.0] · 2026-12-07 · Agent: Claude
+- Build Phase 0, engineering half: the new platform's foundation runs next to the 0.16 build (DEC-28, MW-10). Nothing
+  a customer, partner or operator sees changes; the 0.16 build keeps serving on port 18981.
+  - **Monorepo and skeleton.** npm workspaces with `apps/api` (NestJS 12: `/health`, `/api/v1` prefix, JSON logs,
+    request IDs, security headers, clean shutdown), `apps/worker` (heartbeat, clean shutdown), `packages/env`
+    (validated settings, release info) and `packages/db` (PostgreSQL pool and migration runner: ordered, once,
+    advisory lock, SHA-256 checksums so an edited migration is refused, one transaction each). First migration
+    `db/migrations/001_platform_foundation.sql` (release log). Node.js 24.22.3 pinned in `.nvmrc`; TypeScript 7.
+  - **Checks.** `.github/workflows/platform.yml`: `scripts/release-check.mjs` (moved from the templates; package
+    versions, CHANGELOG, IDs, migration numbering), header lint, types, unit tests against PostgreSQL 18, an
+    end-to-end smoke test of the built API and worker, migrations applied twice. The 0.16 checks stay.
+  - **Deploy beside the 0.16 build.** `bash ./getitall platform update | rollback [REVISION] | status` with
+    `scripts/deploy.sh` (immutable release, checksummed Node.js, backup and migrate when a database is configured,
+    health check of the exact revision, automatic restore) and `scripts/rollback.sh`; hardened systemd units in
+    `infra/systemd/`; Caddy example in `infra/caddy/`; `docs/rebuild/SERVER_SETUP.md` rewritten for real use.
+  - **Design records.** ADRs 0001 to 0004 for blueprint decisions D-6 to D-9 (proposed; owner signs), data model
+    draft, API contract with `openapi.yaml`, threat model first pass, Phase 0 status and the 0.16 carry-over list
+    (D-13) in `docs/rebuild/PHASE0.md`.
+- Verified: `npm run lint`, `npm run typecheck`, `npm test` (14 tests, database tests against a local PostgreSQL 16),
+  `npm run test:e2e`, migrate and status commands, both release checks, the 0.16 suite (63 tests) and
+  `bash -n` on every script.
+- Not verified: `scripts/deploy.sh` and `scripts/rollback.sh` on a real systemd server (the build steps were rehearsed
+  locally); PostgreSQL 18 locally (CI uses it). Design system, wireframes and the commerce-engine spike are not
+  started (they need a designer and two developers; see PHASE0.md).
+- Next: owner runs the first platform deploy and a rollback drill on core-node, signs or amends the ADRs, adds the
+  "Platform checks" job to branch protection; then Phase 1 (identity, permissions, geography, settings engine,
+  audit).
+
 ## [0.17.0] · 2026-12-06 · Agent: Claude
 - Rebuild opened: requirements, build blueprint and the multi-AI build process are in `docs/rebuild/` (DEC-27, MW-9).
   The 0.16 code keeps running unchanged on the server until Build Phase 0 delivers the new application; nothing a

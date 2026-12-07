@@ -1,0 +1,48 @@
+# GETITALL threat model (Phase 0, first pass)
+
+Method: STRIDE over the blueprint architecture (front ends → Caddy → API and worker → PostgreSQL, cache, search,
+storage → provider adapters). Each threat has an owner phase where its control is built and a test that proves it.
+Reviewed again at every phase gate and before the Phase 7 penetration test.
+
+## Assets, in order of harm if lost
+
+1. Money: payments, refunds, payouts, ledgers, bank accounts of partners.
+2. Personal data: phone numbers, addresses, KYC documents (DPDP Act).
+3. Access: staff and partner accounts, role assignments, approval limits.
+4. Stock and bookings: availability, reservations, provider schedules.
+5. Business configuration: prices, commissions, settings, feature switches.
+6. Availability of the service itself.
+
+## Trust boundaries
+
+Internet → Caddy (TLS) → API on 127.0.0.1:18990 → PostgreSQL; worker → provider APIs (payments, SMS, maps, couriers,
+KYC); provider webhooks → API; staff console; deploy (owner's SSH → `./getitall platform update` → root).
+
+## Threats and controls
+
+| # | STRIDE | Threat | Control | Phase | Proof |
+|---|---|---|---|---|---|
+| T1 | Spoofing | Stolen customer OTP or SIM swap | OTP rate limits, short expiry, device binding, risk checks on new device + payout or address change | 1 | Tests for limits and expiry |
+| T2 | Spoofing | Staff account takeover | SSO with two-factor for every staff member; session timeout; new-device alerts | 1 | Login tests; access review |
+| T3 | Spoofing | Forged payment webhook marks an order paid | Signature check per adapter; amount and order matched against our record; event stored once by provider ID | 3 | Adapter contract tests with bad signatures |
+| T4 | Tampering | Price or quantity changed in the browser | Server recomputes every price, tax and total from its own data; client values ignored | 2–3 | Cart tests with tampered input |
+| T5 | Tampering | Edited migration or hand-edited production data | Release check refuses edited migrations; checksum check at deploy; database roles per module; audit triggers | 0 (done) / 1 | `release-check`, migration tests |
+| T6 | Tampering | Insider changes a payout bank account then approves the payout | Maker-checker with different people; bank change cools off and needs re-verification; alerts to partner | 5 | Permission and maker-checker tests |
+| T7 | Repudiation | "I did not approve that refund" | Append-only audit with request ID, actor, before/after; logs shipped off the server | 1 | Audit tests; trigger blocks update and delete |
+| T8 | Information disclosure | Broken object-level access: partner A reads partner B's orders by changing an ID | Every query scoped by role assignment and organisation in the service layer; UUIDs; tests per endpoint | 1 onward | Permission test matrix in CI |
+| T9 | Information disclosure | Personal data in logs, errors or support screens | Masking by default; structured logs without bodies; reveal action logged | 1 | Log tests; review |
+| T10 | Information disclosure | Secrets in the repository | Settings only in `/etc/getitall-platform/platform.env` (root only, 0600); secret scanning on GitHub | 0 (done) | Repository scan |
+| T11 | Denial of service | Bots exhausting OTP, search or checkout | Rate limits at Caddy and API; CAPTCHA option; Cloudflare in front (option) | 1 / 7 | Load test at 3× |
+| T12 | Denial of service | Slot or stock hoarding by holding carts | Short reservation expiry; per-customer hold limits | 3–4 | Reservation tests |
+| T13 | Elevation of privilege | Admin grants themselves a higher role | Permission changes need a second approver; nobody approves their own assignment; quarterly access review | 1 | Maker-checker tests |
+| T14 | Elevation of privilege | A compromised service process reads the whole server | systemd sandbox: dynamic user, read-only system, no home access, no capabilities; API bound to localhost | 0 (done) | Unit files; `systemd-analyze security` |
+| T15 | Supply chain | Malicious npm package or install script | Lockfile with `npm ci`, install scripts off, Dependabot or similar alerts, review of new dependencies | 0 (done) / 1 | CI `npm ci --ignore-scripts` |
+| T16 | Supply chain | Tampered Node.js download on the server | Pinned version with SHA-256 checksum check | 0 (done) | `scripts/deploy.sh` |
+| T17 | Operations | Bad release takes the site down | Health check of the exact revision, automatic rollback, one-command manual rollback, backup before migration | 0 (done) | Deploy and rollback drill |
+| T18 | Operations | Database lost | Nightly and pre-deploy backups, WAL archiving off server (Phase 1), restore drill each phase | 0 / 1 | Restore drill log |
+
+## Done in Phase 0
+
+T5 (migration rules), T10 (settings outside the repository), T14 (systemd sandbox, localhost bind), T15 (lockfile,
+no install scripts), T16 (checksummed runtime), T17 (health-gated deploy with automatic rollback, pre-migration
+backup). The others are built in the phase named, each with its test.

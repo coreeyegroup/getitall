@@ -4,12 +4,13 @@ Several AI agents (Claude, ChatGPT/Codex, Gemini, Copilot, Cursor and others) an
 often on the same day. These rules keep their work from colliding and keep every change on record. CI enforces the
 rules marked **(checked)**; a pull request that breaks them cannot merge. The process mirrors COREI-OS-MINI.
 
-> **Transition (from 0.17.0 until the new application replaces the 0.16 build).** The rebuild is planned in
-> `docs/rebuild/`. Until Build Phase 0 lands the new application, the 0.16 code keeps running on the server and keeps
-> its own checks: CI runs `node ops/release-check.mjs`, migrations stay `db/NNN-words.sql`, and the server updates with
-> `bash ./getitall update` (section 5). The new checks, CI and deploy scripts wait in `docs/rebuild/templates/` and are
-> moved into place by the Phase 0 pull request, which also updates this file. Rules below marked *(new app)* apply
-> from then on.
+> **Transition (from 0.18.0 until the new application replaces the 0.16 build).** Two code bases live in this
+> repository and run side by side on the server. The **0.16 build** (root `*.mjs`, `db/NNN-words.sql`, `ops/`,
+> `mobile/`) keeps its checks (`.github/workflows/sandbox.yml`, `node ops/release-check.mjs`) and its update command
+> `bash ./getitall update`. The **new platform** (`apps/`, `packages/`, `db/migrations/`, `scripts/`, `infra/`; Build
+> Phase 0 onwards) has its own checks (`.github/workflows/platform.yml`, `node scripts/release-check.mjs`) and
+> `bash ./getitall platform update`. Every release must pass **both** release checks. Rules marked *(new app)* apply
+> to the new platform. Phase 0 status: `docs/rebuild/PHASE0.md`.
 
 ## 1. What the project is
 
@@ -51,14 +52,15 @@ as a decision. Admins must be able to change business rules from the console; co
    `claude/catalogue-attributes` or `codex/slot-capacity`. Never commit to `main`; never force-push it.
 3. **Build in a thin vertical slice with tests.** One slice = screen, API, data, permission, setting and tests
    together. Write the failing test first where you can. Run the whole suite, not only your test:
-   0.16 build: `node --test && node ops/rollout-load.mjs 40`; *(new app)* `npm run lint && npm run typecheck &&
-   npm test && npm run test:e2e`.
+   0.16 build: `node --test && node ops/rollout-load.mjs 40`; *(new app)* `npm ci && npm run lint && npm run typecheck &&
+   npm test && npm run test:e2e` (set `GETITALL_TEST_DATABASE_URL` to a disposable PostgreSQL database to run the
+   database tests too; CI always does).
 4. **Take numbers last, from the latest main.** Just before opening the pull request, `git fetch origin && git
    merge origin/main`, then take the next version above main's `VERSION` (MINOR for a feature, PATCH for a fix)
    and the next free `DEC-n`, `MW-n` and migration number. If main already holds your number, renumber yours.
 5. **Record the release in the same pull request:** `CHANGELOG.md` entry (what changed, gap IDs, what was not
    verified, what is next); `DEC-n` for any decision; `MW-n` and gap statuses in `docs/GAP_REGISTER.md`.
-6. **Check:** `node ops/release-check.mjs --base origin/main` must print `OK` (*(new app)*: `node scripts/release-check.mjs --base origin/main`).
+6. **Check:** `node ops/release-check.mjs --base origin/main && node scripts/release-check.mjs --base origin/main` must both print `OK`.
 7. **Open the pull request** with the template filled in (agent, version, gaps, evidence, guardrails, verified and
    not verified). Link the issue.
 8. **Merge only when green and current.** If main moved while CI ran, merge main again, re-take numbers if needed,
@@ -107,7 +109,7 @@ as a decision. Admins must be able to change business rules from the console; co
 
 Only `main` is deployed, and only after CI is green. From the repository user on the server.
 
-**Now (0.16 build and the 0.17 process release):**
+**0.16 build:**
 
 ```bash
 cd ~/getitall && git switch main && bash ./getitall update && cat VERSION \
@@ -118,9 +120,17 @@ cd ~/getitall && git switch main && bash ./getitall update && cat VERSION \
 `./getitall update` fast-forwards `main`, builds a release under `/opt/getitall/releases/<revision>`, switches the
 `current` link, restarts `getitall.service`, checks `/health` for the exact revision and rolls back if it fails.
 
-***(new app)* from Build Phase 0:** the same pattern with `scripts/deploy.sh` (backup, install, build, migrate,
-restart, health check of the exact version, automatic code rollback) and `scripts/rollback.sh`. First setup of a
-server for the new app: `docs/rebuild/SERVER_SETUP.md`.
+**New platform (Build Phase 0 onwards):**
+
+```bash
+cd ~/getitall && git switch main && bash ./getitall platform update && bash ./getitall platform status
+```
+
+`./getitall platform update` fast-forwards `main`, builds a release under `/opt/getitall-platform/releases/<revision>`
+(`scripts/deploy.sh`), backs up and migrates the database when one is configured, switches the `current` link,
+restarts `getitall-api` and `getitall-worker`, checks `/health` on port 18990 for the exact revision and restores the
+previous release if it fails. `bash ./getitall platform rollback [REVISION]` goes back to an earlier built release
+(`scripts/rollback.sh`). First setup, database, backups, HTTPS: `docs/rebuild/SERVER_SETUP.md`.
 
 ## 6. Handing over
 

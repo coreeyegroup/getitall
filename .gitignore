@@ -4,3 +4,11 @@
 /mobile/dist/
 /mobile/android/
 /mobile/ios/
+# New platform (Phase 0)
+/node_modules/
+/apps/*/node_modules/
+/packages/*/node_modules/
+/apps/*/dist/
+/packages/*/dist/
+*.tsbuildinfo
+.env

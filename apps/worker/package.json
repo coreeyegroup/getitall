@@ -1,0 +1,10 @@
+{
+  "name": "@getitall/worker",
+  "version": "0.18.0",
+  "private": true,
+  "main": "dist/main.js",
+  "dependencies": {
+    "@getitall/db": "*",
+    "@getitall/env": "*"
+  }
+}

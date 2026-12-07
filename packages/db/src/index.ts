@@ -1,0 +1,103 @@
+/**
+ * @getitall/db · PostgreSQL connection and the migration runner for the new platform.
+ *
+ * Why it exists: every module stores its data in one PostgreSQL database (the source of truth). Schema changes must
+ *   be applied in order, once, by one process at a time, and must never be edited after they reach main.
+ * Purpose: open a connection pool; check the database is reachable; apply db/migrations/NNN_words.sql in number
+ *   order, each in its own transaction, under an advisory lock, recording a SHA-256 checksum so an edited file is
+ *   refused instead of silently skipped.
+ * Must never: roll a migration back automatically, drop or rewrite data, or log the database password. Migrations
+ *   are additive so the previous release still runs on the new schema (AGENTS.md section 4).
+ * Dependencies: pg, node:crypto, node:fs. Consumers: apps/api (health), apps/worker, cli.ts, scripts/deploy.sh.
+ */
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Pool, type PoolClient } from 'pg';
+
+export const MIGRATION_PATTERN = /^(\d{3})_[a-z0-9_]+\.sql$/;
+/** Arbitrary constant: one migration run at a time across every server sharing the database. */
+const LOCK_KEY = 44_181_803;
+
+export function createPool(databaseUrl: string, applicationName: string): Pool {
+  return new Pool({ connectionString: databaseUrl, application_name: applicationName, max: 10, connectionTimeoutMillis: 5000 });
+}
+
+export async function ping(pool: Pool): Promise<void> {
+  await pool.query('select 1');
+}
+
+export interface Migration {
+  readonly number: number;
+  readonly name: string;
+  readonly sql: string;
+  readonly checksum: string;
+}
+
+export function readMigrations(dir: string): Migration[] {
+  const files = readdirSync(dir).filter((file) => file.endsWith('.sql')).sort();
+  const seen = new Set<number>();
+  return files.map((name) => {
+    const match = MIGRATION_PATTERN.exec(name);
+    if (!match) throw new Error(`${name} is not named NNN_words.sql`);
+    const number = Number(match[1]);
+    if (seen.has(number)) throw new Error(`migration number ${match[1]} is used twice`);
+    seen.add(number);
+    const sql = readFileSync(join(dir, name), 'utf8');
+    return { number, name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
+  });
+}
+
+export interface MigrationResult {
+  readonly applied: string[];
+  readonly alreadyApplied: number;
+}
+
+async function ensureTable(client: PoolClient): Promise<void> {
+  await client.query(`create table if not exists schema_migrations (
+    number integer primary key,
+    name text not null,
+    checksum text not null,
+    applied_at timestamptz not null default now()
+  )`);
+}
+
+export async function migrate(pool: Pool, dir: string, log: (line: string) => void = () => {}): Promise<MigrationResult> {
+  const migrations = readMigrations(dir);
+  const client = await pool.connect();
+  try {
+    await client.query('select pg_advisory_lock($1)', [LOCK_KEY]);
+    await ensureTable(client);
+    const { rows } = await client.query<{ number: number; name: string; checksum: string }>('select number, name, checksum from schema_migrations');
+    const done = new Map(rows.map((row) => [row.number, row]));
+    for (const row of rows) {
+      const file = migrations.find((m) => m.number === row.number);
+      if (!file) throw new Error(`migration ${row.name} is applied in the database but missing from this release`);
+      if (file.checksum !== row.checksum) throw new Error(`migration ${row.name} was edited after it was applied; add a new migration instead`);
+    }
+    const applied: string[] = [];
+    for (const migration of migrations) {
+      if (done.has(migration.number)) continue;
+      log(`applying ${migration.name}`);
+      await client.query('begin');
+      try {
+        await client.query(migration.sql);
+        await client.query('insert into schema_migrations (number, name, checksum) values ($1, $2, $3)', [migration.number, migration.name, migration.checksum]);
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw new Error(`migration ${migration.name} failed: ${(error as Error).message}`);
+      }
+      applied.push(migration.name);
+    }
+    return { applied, alreadyApplied: done.size };
+  } finally {
+    await client.query('select pg_advisory_unlock($1)', [LOCK_KEY]).catch(() => undefined);
+    client.release();
+  }
+}
+
+/** Notes which release ran against the database (table from migration 001), for audits and rollback decisions. */
+export async function recordRelease(pool: Pool, release: { version: string; revision: string }, environment: string): Promise<void> {
+  await pool.query('insert into platform_release_log (version, revision, environment) values ($1, $2, $3)', [release.version, release.revision, environment]);
+}

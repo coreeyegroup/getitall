@@ -1,0 +1,33 @@
+{
+  "name": "getitall",
+  "version": "0.18.0",
+  "private": true,
+  "description": "GETITALL platform monorepo (rebuild). The 0.16 build at the repository root keeps its own files until it is replaced.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24.11 <25"
+  },
+  "workspaces": [
+    "packages/env",
+    "packages/db",
+    "apps/api",
+    "apps/worker"
+  ],
+  "scripts": {
+    "build": "tsc -b apps/api apps/worker",
+    "typecheck": "tsc -b apps/api apps/worker && echo typecheck OK",
+    "lint": "node scripts/lint.mjs",
+    "test": "npm run build && node --test --test-concurrency=1 \"packages/*/dist/**/*.spec.js\" \"apps/*/dist/**/*.spec.js\"",
+    "test:e2e": "npm run build && node scripts/smoke.mjs",
+    "migrate": "node packages/db/dist/cli.js migrate",
+    "start:api": "node apps/api/dist/main.js",
+    "start:worker": "node apps/worker/dist/main.js",
+    "clean": "rm -rf apps/*/dist packages/*/dist apps/*/tsconfig.tsbuildinfo packages/*/tsconfig.tsbuildinfo"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.10.0",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,8 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+usage='Usage: bash ./getitall install|update|account|platform'
+deploy=ops/deploy.sh
 case "${1:-}" in
   install|update) [[ $# == 1 ]] || exit 2 ;;
+  platform)
+    # The new platform (Build Phase 0 onwards) runs next to the 0.16 build: own services, port and folders.
+    case "${2:-}" in
+      install|update) [[ $# == 2 ]] || exit 2; deploy=scripts/deploy.sh ;;
+      rollback) [[ $# -le 3 ]] || exit 2; exec sudo bash ./scripts/rollback.sh "${@:3}" ;;
+      status)
+        systemctl is-active getitall-api.service getitall-worker.service || true
+        port="$(sudo sed -n 's/^PORT=//p' /etc/getitall-platform/platform.env 2>/dev/null || true)"
+        curl --noproxy '*' -fsS "http://127.0.0.1:${port:-18990}/health" && echo
+        tail -n 5 /opt/getitall-platform/history.log 2>/dev/null || true
+        exit ;;
+      *) printf 'Usage: bash ./getitall platform install|update|rollback [REVISION]|status\n' >&2; exit 2 ;;
+    esac ;;
   account)
     shift
     account_bin=/opt/getitall/current/account
@@ -32,8 +47,8 @@ case "${1:-}" in
       *) printf 'Usage: bash ./getitall account list|audit|provision ACTOR LOGIN|reset LOGIN|disable LOGIN|enable LOGIN|revoke LOGIN|bind-access LOGIN EMAIL|unbind-access LOGIN\n' >&2; exit 2 ;;
     esac
     exit ;;
-  --help|-h) printf 'Usage: bash ./getitall install|update|account\n'; exit ;;
-  *) printf 'Usage: bash ./getitall install|update|account\n' >&2; exit 2 ;;
+  --help|-h) printf '%s\n' "$usage"; exit ;;
+  *) printf '%s\n' "$usage" >&2; exit 2 ;;
 esac
 [[ $EUID != 0 ]] || { echo 'Run as your normal checkout user with sudo access.' >&2; exit 1; }
 [[ "$(git symbolic-ref --quiet --short HEAD)" == main ]] || { echo 'Check out main first.' >&2; exit 1; }
@@ -44,4 +59,4 @@ git fetch --no-tags origin refs/heads/main
 target="$(git rev-parse FETCH_HEAD)"
 git merge-base --is-ancestor HEAD "$target" || { echo 'Checkout is ahead of or diverges from origin main.' >&2; exit 1; }
 git merge --ff-only "$target"
-sudo bash ./ops/deploy.sh "$PWD" "$target"
+sudo bash "./$deploy" "$PWD" "$target"

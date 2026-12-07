@@ -4,6 +4,8 @@
 /modules/identity/      @coreeyegroup
 /packages/permissions/  @coreeyegroup
 /db/migrations/         @coreeyegroup
+/packages/db/           @coreeyegroup
+/infra/                 @coreeyegroup
 /scripts/               @coreeyegroup
 /.github/               @coreeyegroup
 /AGENTS.md              @coreeyegroup

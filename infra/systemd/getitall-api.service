@@ -1,0 +1,34 @@
+# GETITALL platform API (HTTP on 127.0.0.1:18990 by default). Installed and restarted by scripts/deploy.sh and scripts/rollback.sh from the
+# release being activated; do not edit the copy in /etc/systemd/system (the deploy refuses local changes).
+# Settings: /etc/getitall-platform/platform.env (see docs/rebuild/SERVER_SETUP.md). Runs next to the 0.16 build's
+# getitall.service and never shares its port, files or user.
+[Unit]
+Description=GETITALL platform api
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/opt/getitall-platform/current/bin/api
+EnvironmentFile=/etc/getitall-platform/platform.env
+DynamicUser=yes
+StateDirectory=getitall-platform
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

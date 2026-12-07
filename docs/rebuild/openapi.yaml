@@ -1,0 +1,71 @@
+openapi: 3.1.0
+info:
+  title: GETITALL platform API
+  version: 0.18.0
+  description: >
+    Contract for the GETITALL platform API. Conventions are in docs/rebuild/API_CONTRACT.md. Business endpoints live
+    under /api/v1 and are added module by module from Build Phase 1.
+servers:
+  - url: http://127.0.0.1:18990
+    description: Server-local (behind Caddy in production)
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Which release is live, and whether its dependencies are reachable
+      tags: [operations]
+      responses:
+        '200':
+          description: Healthy (or degraded with an optional dependency down)
+          headers:
+            X-Request-Id:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: A required dependency is down
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+components:
+  schemas:
+    Health:
+      type: object
+      required: [project, version, revision, environment, status, checks]
+      properties:
+        project: { type: string, const: getitall-platform }
+        version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
+        revision: { type: string, description: Git commit of the release, or "development" }
+        environment: { type: string, enum: [development, test, staging, production] }
+        status: { type: string, enum: [ok, degraded, unavailable] }
+        checks:
+          type: object
+          required: [database]
+          properties:
+            database: { type: string, enum: [ok, error, not_configured] }
+    Money:
+      type: object
+      description: Amount in minor units (paise for INR). Never a decimal.
+      required: [amount, currency]
+      properties:
+        amount: { type: integer, format: int64 }
+        currency: { type: string, minLength: 3, maxLength: 3, examples: [INR] }
+    Problem:
+      type: object
+      description: RFC 9457 problem details, used by every error response.
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }

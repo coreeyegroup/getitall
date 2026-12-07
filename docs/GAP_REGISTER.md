@@ -58,4 +58,5 @@ Gap IDs (`G-nn`) are permanent. Work items (`MW-n`) name the release that worked
 | MW-8 | 0.16.0 | Invoice models selectable per city and category: GST law per line, platform as agent, platform as reseller. |
 | MW-7 | 0.15.0 | Stage 4: every payment provider behind one contract, routing, failover, webhooks, split settlement, reconciliation. |
 | MW-9 | 0.17.0 | Rebuild opened: requirements, blueprint, multi-AI build process, CODEOWNERS, templates, release tags (DEC-27). |
+| MW-10 | 0.18.0 | Build Phase 0, engineering half: monorepo, API and worker skeleton, migrations, platform CI, deploy and rollback beside the 0.16 build, ADRs D-6 to D-9, data model, API contract, threat model (DEC-28). Design system, wireframes and engine spike remain (`docs/rebuild/PHASE0.md`). |
 | MW-2 | 0.10.0 | Stage 2a: blueprint in `docs/BLUEPRINT.md`, suppliers and authorised distributors, search (G-12 partly), platform settings. |

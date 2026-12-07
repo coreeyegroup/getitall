@@ -6,6 +6,13 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## New platform, Build Phase 0 (0.18.0)
+
+The rebuilt application starts here, running beside the 0.16 build: `apps/api`, `apps/worker`, `packages/`,
+`db/migrations/`. Develop with Node.js 24 (`.nvmrc`): `npm ci && npm test && npm run test:e2e`. Server:
+`bash ./getitall platform update` ([setup](docs/rebuild/SERVER_SETUP.md)). Status of Phase 0:
+[PHASE0.md](docs/rebuild/PHASE0.md); decisions: [docs/adr](docs/adr/README.md).
+
 ## Rebuild (0.17.0)
 
 GETITALL is being re-architected from scratch: [requirements](docs/rebuild/REQUIREMENTS.md),
