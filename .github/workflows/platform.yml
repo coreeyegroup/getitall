@@ -53,4 +53,4 @@ jobs:
           psql postgresql://postgres:postgres@localhost:5432/postgres -c 'create database getitall_migrate_check'
           npm run --silent migrate
           npm run --silent migrate | grep -q '0 applied now'
-      - run: bash -n getitall && bash -n scripts/deploy.sh && bash -n scripts/rollback.sh
+      - run: bash -n getitall && bash -n scripts/deploy.sh && bash -n scripts/rollback.sh && bash -n scripts/domain.sh

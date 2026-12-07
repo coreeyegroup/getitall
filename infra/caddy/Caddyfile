@@ -1,5 +1,5 @@
-# GETITALL platform behind Caddy (HTTPS certificates are automatic). Not installed by the deploy: copy it to
-# /etc/caddy/Caddyfile, or add the block to an existing one, after pointing the domain's DNS at this server.
+# GETITALL platform behind Caddy (HTTPS certificates are automatic). Reference only: on the server, run
+# `bash ./getitall platform domain HOST` (scripts/domain.sh), which writes an equivalent site safely.
 # Replace api.example.com with your domain. The API listens only on 127.0.0.1:18990 (PORT in platform.env).
 # The console is served by the API at /console (https://api.example.com/console/); a separate console domain can
 # point at the same port. Shop and partner domains are added in later phases when those apps exist.

@@ -1,11 +1,12 @@
 {
   "name": "@getitall/db",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "dependencies": {
     "@getitall/env": "*",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "pg-connection-string": "^2.14.1"
   }
 }

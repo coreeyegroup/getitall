@@ -142,7 +142,11 @@ if [[ -n "${DATABASE_URL:-}" ]]; then
   install -d -m 0700 "$backups"
   dump="$backups/$(date -u +%Y%m%dT%H%M%SZ)-before-$version.dump"
   echo "Backing up the database to $dump ..."
-  "$pg_dump" --format=custom --no-owner --file="$dump" "$DATABASE_URL" || die 'database backup failed; nothing was changed.'
+  # pg_dump gets the connection as PG* variables parsed the way the application parses DATABASE_URL, so passwords
+  # with "@", "#", "/" and the like work without percent-encoding (0.20.1). The values never reach the terminal.
+  pg_env="$("$release/bin/db" libpq-env)" || die 'cannot read DATABASE_URL; nothing was changed.'
+  ( eval "$pg_env"; exec "$pg_dump" --format=custom --no-owner --file="$dump" ) || die 'database backup failed; nothing was changed.'
+  unset pg_env
   ls -1t "$backups"/*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f --
   echo 'Applying migrations ...'
   "$release/bin/db" migrate || die "migrations failed; the running release is unchanged. Backup: $dump"

@@ -89,13 +89,9 @@ package to install (`postgresql-client-<major>`).
 bash ./getitall platform admin bootstrap-owner "Your Full Name" 9876543210
 ```
 
-Then open the console (0.20.0). The API listens only on the server itself, so until a domain is set up (section 7)
-reach it through an SSH tunnel from your own computer:
-
-```bash
-ssh -L 18990:127.0.0.1:18990 coreeye@core-node      # keep this window open
-# then browse to http://localhost:18990/console/
-```
+Then open the console at its domain, for example `https://console.getitall.in/console/` (section 7 publishes it).
+Before a domain is set up, an SSH tunnel from your own computer works too (use the server's IP address or a name
+your computer can resolve): `ssh -L 18990:127.0.0.1:18990 coreeye@SERVER_IP`, then `http://localhost:18990/console/`.
 
 Enter your mobile number and press **Send code**. Until an SMS provider is connected (section 4b), get the code on
 the server and type it in within 5 minutes:
@@ -159,8 +155,9 @@ database and check it (the quality gate asks for one drill per phase):
 ```bash
 sudo ls -1t /var/backups/getitall-platform/ | head
 sudo -u postgres createdb -p 5435 --owner getitall getitall_restore_check
-sudo /usr/lib/postgresql/18/bin/pg_restore --no-owner \
-  --dbname=postgresql://getitall:PASSWORD@127.0.0.1:5435/getitall_restore_check /var/backups/getitall-platform/<file>.dump
+# The backup folder stays root-only (0700): root reads the file and pipes it to pg_restore running as postgres.
+sudo cat /var/backups/getitall-platform/<file>.dump \
+  | sudo -u postgres /usr/lib/postgresql/18/bin/pg_restore -p 5435 --no-owner --role=getitall --dbname=getitall_restore_check
 sudo -u postgres psql -p 5435 getitall_restore_check -c 'select * from platform_release_log order by id desc limit 5'
 sudo -u postgres dropdb -p 5435 getitall_restore_check
 ```
@@ -168,17 +165,32 @@ sudo -u postgres dropdb -p 5435 getitall_restore_check
 Continuous archiving off the server (pgBackRest or WAL to S3-compatible storage in India) is set up in Phase 1
 (ADR 0003, threat T18).
 
-## 7. Publish through HTTPS (when a domain is ready)
+## 7. Publish the console on a domain (HTTPS)
 
-The console is served by the API at `/console`, so one domain serves both (`https://DOMAIN/console/`). Over HTTPS
-the login cookie is also marked Secure.
+The API serves the console at `/console`, so one host name carries both, for example `console.getitall.in`. It sits
+beside the 0.16 sites (`getitall.in`, `admin.getitall.in`) and never replaces them: the command below refuses a
+name another Caddy site already serves.
 
-```bash
-sudo apt install -y caddy
-# Copy infra/caddy/Caddyfile into /etc/caddy/Caddyfile (or add its block), replace api.example.com with the domain
-sudo systemctl reload caddy
-sudo ufw allow 80,443/tcp
-```
+1. **DNS** (Cloudflare, zone `getitall.in`): add an **A** record named `console` pointing to the same IPv4 address
+   as the `getitall.in` record. Set it to **DNS only** (grey cloud) so Caddy can obtain the certificate.
+2. **On the server:**
+
+   ```bash
+   cd ~/getitall && bash ./getitall platform domain console.getitall.in
+   ```
+
+   It writes `/etc/caddy/getitall.d/platform-console.getitall.in.caddy`, imports it, validates the whole Caddy
+   configuration first, keeps a backup, reloads Caddy (restoring the backup if the reload fails) and checks
+   `https://console.getitall.in/health`. Remove it with `bash ./getitall platform domain remove console.getitall.in`.
+   No Caddy yet: `sudo apt install -y caddy && sudo ufw allow 80,443/tcp`.
+3. **Then** switch the `console` record to **Proxied** (orange cloud) with SSL/TLS **Full (strict)**, so Cloudflare
+   shields the server. Open `https://console.getitall.in/`.
+
+Over HTTPS the login cookie is also marked Secure. Login still needs the phone code and the authenticator. Options
+kept open: Cloudflare Access in front of the console host (an email check before the login page, as the 0.16 admin
+uses; `docs/admin-https.md`), a different host name, or the console on the same host as a future public API.
+While the record is Proxied, the audit log records Cloudflare's address as the request IP until Caddy is told to
+trust Cloudflare's ranges (pre-pilot hardening).
 
 ## 8. Staging
 

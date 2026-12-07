@@ -13,6 +13,10 @@ case "${1:-}" in
       admin)
         sudo test -x /opt/getitall-platform/current/bin/admin || { echo 'Run bash ./getitall platform update first.' >&2; exit 1; }
         exec sudo /opt/getitall-platform/current/bin/admin "${@:3}" ;;
+      domain)
+        # Publish the console and API on a domain through Caddy (HTTPS): platform domain HOST | platform domain remove HOST
+        [[ $# -ge 3 && $# -le 4 ]] || { echo 'Usage: bash ./getitall platform domain HOST | domain remove HOST' >&2; exit 2; }
+        exec sudo bash ./scripts/domain.sh "${@:3}" ;;
       restart)
         # After editing /etc/getitall-platform/platform.env (for example a new database password): reload it.
         [[ $# == 2 ]] || exit 2
@@ -27,7 +31,7 @@ case "${1:-}" in
         printf 'console: http://127.0.0.1:%s/console/ (from your computer: ssh -L %s:127.0.0.1:%s USER@SERVER)\n' "${port:-18990}" "${port:-18990}" "${port:-18990}"
         tail -n 5 /opt/getitall-platform/history.log 2>/dev/null || true
         exit ;;
-      *) printf 'Usage: bash ./getitall platform install|update|restart|rollback [REVISION]|status|admin ...\n' >&2; exit 2 ;;
+      *) printf 'Usage: bash ./getitall platform install|update|restart|rollback [REVISION]|status|domain HOST|admin ...\n' >&2; exit 2 ;;
     esac ;;
   account)
     shift
