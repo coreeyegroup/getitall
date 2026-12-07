@@ -6,7 +6,8 @@
  * gap or changelog record. This check turns the collaboration rules into a CI failure, so a pull request cannot
  * merge without them.
  * Purpose: report every broken rule:
- *   1. VERSION is MAJOR.MINOR.PATCH and every package.json (outside node_modules) has the same version;
+ *   1. VERSION is MAJOR.MINOR.PATCH and every package.json of the new platform (root, apps/, packages/, modules/;
+ *      not node_modules, not the 0.16 build's mobile/ sandbox) has the same version;
  *   2. with --base: VERSION is strictly above the base branch's VERSION;
  *   3. CHANGELOG.md has "## [x.y.z] · YYYY-MM-DD · Agent: <name>" for VERSION, and it is the newest entry;
  *   4. migrations (db/migrations/NNN_words.sql) have unique numbers; with --base, new ones are numbered above every
@@ -30,9 +31,12 @@ const above = (a, b) => { const x = key(a), y = key(b); for (let i = 0; i < 3; i
 const read = (p) => (existsSync(join(ROOT, p)) ? readFileSync(join(ROOT, p), 'utf8') : null);
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
 
+const PLATFORM_DIRS = ['apps', 'packages', 'modules', 'adapters'];
+
 function packageFiles(dir = ROOT, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+    if (dir === ROOT && entry.isDirectory() && !PLATFORM_DIRS.includes(entry.name)) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) packageFiles(path, out);
     else if (entry.name === 'package.json') out.push(relative(ROOT, path));

@@ -1,0 +1,7 @@
+{
+  "name": "@getitall/env",
+  "version": "0.18.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts"
+}

@@ -1,13 +1,14 @@
-# Checks on every push and pull request (AGENTS.md): release rules first, then lint, types, unit and end-to-end
-# tests. Branch protection on main requires this workflow to pass before merge.
-name: CI
+# Checks for the new platform (Build Phase 0 onwards; AGENTS.md): release rules, lint, types, unit tests against a
+# real PostgreSQL, the end-to-end smoke test and the deploy scripts' syntax. The 0.16 build keeps its own checks in
+# sandbox.yml until it is replaced. Branch protection on main should require both workflows.
+name: Platform checks
 on:
   push:
   pull_request:
 permissions:
   contents: read
 jobs:
-  checks:
+  platform:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -29,10 +30,16 @@ jobs:
           cache: npm
       - name: Release rules (AGENTS.md)
         run: node scripts/release-check.mjs ${{ github.event_name == 'pull_request' && format('--base origin/{0}', github.base_ref) || '' }}
-      - run: npm ci
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
-      - run: bash -n scripts/deploy.sh && bash -n scripts/rollback.sh
+      - name: Migrations apply to an empty database and again as a no-op
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/getitall_test
+        run: |
+          psql "$DATABASE_URL" -c 'drop schema public cascade; create schema public'
+          npm run --silent migrate
+          npm run --silent migrate | grep -q '0 applied now'
+      - run: bash -n getitall && bash -n scripts/deploy.sh && bash -n scripts/rollback.sh

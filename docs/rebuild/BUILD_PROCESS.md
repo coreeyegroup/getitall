@@ -25,9 +25,9 @@ Ubuntu server. The rules are in `AGENTS.md`; every AI tool's own file (`CLAUDE.m
 
 | Item | Until Build Phase 0 lands the new app | From Phase 0 |
 |---|---|---|
-| Code that runs on the server | 0.16 build (root `*.mjs`, `db/`, `ops/`) | New application (`apps/`, `modules/`, `packages/`) |
-| CI | `.github/workflows/sandbox.yml`, `node ops/release-check.mjs` | `ci.yml` and `scripts/release-check.mjs` from `templates/` |
-| Server update | `bash ./getitall update` | `bash scripts/deploy.sh` (backup, migrate, health check, rollback) |
+| Code that runs on the server | 0.16 build (root `*.mjs`, `db/`, `ops/`) | New application (`apps/`, `modules/`, `packages/`) next to the 0.16 build until it replaces it |
+| CI | `.github/workflows/sandbox.yml`, `node ops/release-check.mjs` | `.github/workflows/platform.yml` and `scripts/release-check.mjs` (in place since 0.18.0; both workflows run until the 0.16 build is removed) |
+| Server update | `bash ./getitall update` | `bash ./getitall platform update` → `scripts/deploy.sh` (backup, migrate, health check, rollback) |
 | Release tags | `v0.17.0` onwards by `release-tag.yml` | Same |
 
 The 0.16 code is removed only when the new application has replaced what the server runs, in its own pull request
