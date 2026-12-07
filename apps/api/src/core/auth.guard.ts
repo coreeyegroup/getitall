@@ -3,16 +3,19 @@
  *
  * Why it exists: no hidden or forgotten route may skip login (AGENTS.md: "no bypass, no hidden admin routes");
  *   staff must pass the second factor before touching data when the setting requires it.
- * Purpose: read `Authorization: Bearer <token>`, resolve the actor, attach it to the request; refuse staff without a
- *   verified second factor except on routes marked @AllowPendingMfa().
- * Must never: accept tokens from query strings or cookies set by other sites, or let an error grant access.
- * Dependencies: @nestjs/core Reflector, auth.service. Consumers: app.module (APP_GUARD).
+ * Purpose: read `Authorization: Bearer <token>` (apps) or the console's HttpOnly session cookie, resolve the actor,
+ *   attach it to the request; refuse cookie requests that change data without the console header (CSRF); refuse staff
+ *   without a verified second factor except on routes marked @AllowPendingMfa().
+ * Must never: accept tokens from query strings, accept the cookie for a state-changing request without the console
+ *   header, or let an error grant access.
+ * Dependencies: @nestjs/core Reflector, auth.service, session-cookie. Consumers: app.module (APP_GUARD).
  */
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthService } from '../identity/auth.service';
 import { PENDING_MFA_ROUTE, PUBLIC_ROUTE, type ActorRequest } from './actor';
 import { forbidden, unauthorised } from './errors';
+import { cookieRequestAllowed, sessionCookie } from './session-cookie';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -22,10 +25,16 @@ export class AuthGuard implements CanActivate {
     const targets = [context.getHandler(), context.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets)) return true;
     const request = context.switchToHttp().getRequest<ActorRequest>();
-    const header = request.header('authorization') ?? '';
-    const match = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(header);
-    if (!match) throw unauthorised();
-    const actor = await this.auth.actorFor(match[1]);
+    const header = request.header('authorization');
+    let token: string | undefined;
+    if (header !== undefined) {
+      token = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(header)?.[1];
+    } else {
+      token = sessionCookie(request);
+      if (token && !cookieRequestAllowed(request)) throw forbidden('This request did not come from the console.', 'csrf');
+    }
+    if (!token) throw unauthorised();
+    const actor = await this.auth.actorFor(token);
     if (!actor) throw unauthorised('Your session has expired. Log in again.');
     request.actor = actor;
     if (actor.isStaff && !actor.mfaVerified && !this.reflector.getAllAndOverride<boolean>(PENDING_MFA_ROUTE, targets) && (await this.auth.staffMfaRequired())) {

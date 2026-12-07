@@ -66,7 +66,7 @@ before(async () => {
   await resetTestDatabase(pool);
   await migrate(pool, join(root, 'db', 'migrations'));
   await pool.end();
-  app = await createApp(loadEnv(vars), release);
+  app = await createApp(loadEnv(vars), release, { consoleDir: null });
   await app.listen(0, '127.0.0.1');
   base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
 });
@@ -97,7 +97,10 @@ test('Phase 1 gate: owner, places, people, roles, approvals, settings, scopes, a
   const square = { type: 'Polygon', coordinates: [[[77.60, 12.92], [77.64, 12.92], [77.64, 12.95], [77.60, 12.95], [77.60, 12.92]]] };
   const kor = await ok(call(owner, 'POST', '/geography/nodes', { level: 'area', parentId: blr.id, code: 'KORAMANGALA', name: 'Koramangala', pincodes: ['560034'], polygon: square, status: 'pilot' }), 201);
   const hsr = await ok(call(owner, 'POST', '/geography/nodes', { level: 'area', parentId: blr.id, code: 'HSR', name: 'HSR Layout', pincodes: ['560102'] }), 201);
-  await ok(call(owner, 'POST', '/geography/nodes', { level: 'centre', parentId: kor.id, code: 'KOR-HUB', name: 'Koramangala service hub', centreType: 'service_hub' }), 201);
+  const hub = await ok(call(owner, 'POST', '/geography/nodes', { level: 'centre', parentId: kor.id, code: 'KOR-HUB', name: 'Koramangala service hub', centreType: 'service_hub' }), 201);
+  await ok(call(owner, 'PUT', `/geography/centres/${hub.id}/areas/${kor.id}`, { maxDistanceM: 5000, maxMinutes: 45 }));
+  assert.deepEqual((await ok(call(owner, 'GET', `/geography/centres/${hub.id}/areas`))).data.map((l: Json) => [l.areaCode, l.maxDistanceM, l.maxMinutes]), [['KORAMANGALA', 5000, 45]]);
+  assert.ok((await ok(call(owner, 'GET', '/identity/permissions'))).data.some((p: Json) => p.key === 'approvals:decide'), 'the console reads the permission catalogue');
   assert.equal((await call(owner, 'POST', '/geography/nodes', { level: 'area', parentId: ka.id, code: 'X', name: 'Wrong level' })).status, 400);
   assert.equal((await call(owner, 'POST', '/geography/nodes', { level: 'area', parentId: blr.id, code: 'DUP', name: 'Dup', pincodes: ['560034'] })).status, 409, 'a pincode resolves to one area');
   assert.equal((await call(owner, 'POST', '/geography/nodes', { level: 'city', parentId: ka.id, code: 'BLR', name: 'Again' })).status, 409);
@@ -252,4 +255,29 @@ test('wrong authenticator codes lock the second factor for every session and log
   const third = await start();
   assert.equal((await call(third, 'POST', '/auth/mfa/verify', { code: codeAt(secret, currentStep() + 1) })).status, 429, 'locked even with a right code');
   assert.match(admin('login-code', phone), /Login code \d{6}/);
+});
+
+test('console session cookie: HttpOnly, never readable as a token, and changes need the console header', { skip, timeout: 60_000 }, async () => {
+  const phone = '+919444444444';
+  await ok(call(null, 'POST', '/auth/otp/request', { phone }), 202);
+  const code = memoryOutbox.filter((m) => m.to === phone).at(-1)!.params.code;
+  const response = await fetch(`${base}/api/v1/auth/otp/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone, code, session: 'cookie' }) });
+  assert.equal(response.status, 200);
+  const body = (await response.json()) as Json;
+  assert.equal(body.token, undefined, 'the token stays out of reach of page scripts');
+  const setCookie = response.headers.get('set-cookie') ?? '';
+  assert.match(setCookie, /^getitall_session=[A-Za-z0-9_-]{20,}; Path=\/api\/v1; Max-Age=\d+; HttpOnly; SameSite=Strict$/);
+  const cookie = setCookie.split(';')[0];
+  const send = (method: string, path: string, headers: Record<string, string> = {}) =>
+    fetch(`${base}/api/v1${path}`, { method, headers: { cookie, 'content-type': 'application/json', ...headers }, body: method === 'GET' ? undefined : '{}' });
+  assert.equal((await send('GET', '/auth/me')).status, 200, 'reads work with the cookie');
+  const forged = await send('POST', '/auth/logout');
+  assert.equal(forged.status, 403, 'a change without the console header is refused (cross-site request forgery)');
+  assert.equal(((await forged.json()) as Json).code, 'csrf');
+  assert.equal((await send('GET', '/auth/me', { authorization: 'Bearer not-a-valid-token-at-all-xx' })).status, 401, 'a bearer header wins over the cookie');
+  const logout = await send('POST', '/auth/logout', { 'x-getitall-client': 'console' });
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get('set-cookie') ?? '', /^getitall_session=; Path=\/api\/v1; Max-Age=0; HttpOnly; SameSite=Strict$/);
+  assert.equal((await send('GET', '/auth/me')).status, 401, 'the session ended on the server too');
+  assert.equal((await call(null, 'POST', '/auth/otp/verify', { phone, code: '123456', session: 'token' })).status, 400);
 });

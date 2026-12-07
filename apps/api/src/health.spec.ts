@@ -4,14 +4,17 @@
  */
 import 'reflect-metadata';
 import { strict as assert } from 'node:assert';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadEnv } from '@getitall/env';
-import { createApp } from './main';
+import { CONSOLE_CSP, createApp, type AppOptions } from './main';
 
 const release = { project: 'getitall-platform', version: '9.9.9', revision: 'test-revision' } as const;
 
-async function serve(vars: NodeJS.ProcessEnv) {
-  const app = await createApp(loadEnv({ GETITALL_ENV: 'test', LOG_LEVEL: 'error', ...vars }), release);
+async function serve(vars: NodeJS.ProcessEnv, options: AppOptions = { consoleDir: null }) {
+  const app = await createApp(loadEnv({ GETITALL_ENV: 'test', LOG_LEVEL: 'error', ...vars }), release, options);
   await app.listen(0, '127.0.0.1');
   const address = app.getHttpServer().address() as { port: number };
   return { app, url: `http://127.0.0.1:${address.port}` };
@@ -60,6 +63,47 @@ test('a reachable database is reported ok', { skip: !process.env.GETITALL_TEST_D
   try {
     const body = (await (await fetch(`${url}/health`)).json()) as { status: string; checks: { database: string } };
     assert.deepEqual([body.status, body.checks.database], ['ok', 'ok']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the console is served at /console with a strict Content-Security-Policy, and / leads to it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'console-'));
+  mkdirSync(join(dir, '_next', 'static'), { recursive: true });
+  mkdirSync(join(dir, 'people'));
+  writeFileSync(join(dir, 'index.html'), '<p>home</p>');
+  writeFileSync(join(dir, 'people', 'index.html'), '<p>people</p>');
+  writeFileSync(join(dir, '404.html'), '<p>missing</p>');
+  writeFileSync(join(dir, '_next', 'static', 'app.js'), 'void 0');
+  const { app, url } = await serve({}, { consoleDir: dir });
+  try {
+    const root = await fetch(`${url}/`, { redirect: 'manual' });
+    assert.equal(root.status, 302);
+    assert.equal(root.headers.get('location'), '/console/');
+    const home = await fetch(`${url}/console/`);
+    assert.equal(home.status, 200);
+    assert.equal(await home.text(), '<p>home</p>');
+    assert.equal(home.headers.get('content-security-policy'), CONSOLE_CSP);
+    assert.match(CONSOLE_CSP, /frame-ancestors 'none'/);
+    assert.equal(home.headers.get('cache-control'), 'no-cache');
+    assert.equal(await (await fetch(`${url}/console/people/`)).text(), '<p>people</p>');
+    const asset = await fetch(`${url}/console/_next/static/app.js`);
+    assert.equal(asset.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    const missing = await fetch(`${url}/console/nope/`);
+    assert.equal(missing.status, 404);
+    assert.equal(await missing.text(), '<p>missing</p>');
+    assert.equal((await fetch(`${url}/health`)).status, 200, 'the API is unaffected');
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('without a built console, /console is an ordinary 404', async () => {
+  const { app, url } = await serve({});
+  try {
+    assert.equal((await fetch(`${url}/console/`)).status, 404);
   } finally {
     await app.close();
   }

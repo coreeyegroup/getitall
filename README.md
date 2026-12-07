@@ -6,6 +6,12 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## New platform, console (0.20.0)
+
+Build Phase 1 is complete in code: the Core Eye console (`apps/console`, Next.js) is served by the API at
+`/console`. Log in with a phone code and an authenticator app, then manage places, people and access, roles,
+settings, approvals and the audit log. Open it: [SERVER_SETUP.md](docs/rebuild/SERVER_SETUP.md) section 4a.
+
 ## New platform, Build Phase 1 back end (0.19.0)
 
 Login, people, departments, roles and scoped permissions with maker-checker, the geography tree, the settings engine

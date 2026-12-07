@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+/**
+ * Browser test of the console: the Phase 1 exit gate done the way an admin does it, by clicking.
+ *
+ * Why it exists: unit tests prove the API; this proves a person can run the platform from the console without a
+ *   developer: log in with a phone code and an authenticator, add places and people, request a role, have a second
+ *   person approve it, change a setting and find it all in the audit log.
+ * Purpose: reset a disposable test database, migrate, bootstrap the owner with the admin command line, start the
+ *   built API (which serves the built console), and drive Chromium through the screens. Fails on any browser console
+ *   error (including Content-Security-Policy violations). SCREENSHOT_DIR=path keeps a screenshot of each screen.
+ * Must never: run without GETITALL_TEST_DATABASE_URL naming a database with "test" in its name, or use real numbers.
+ * Dependencies: playwright (Chromium; PLAYWRIGHT_CHROMIUM_PATH may point at an installed one), built dist/ and
+ *   apps/console/out. Consumers: npm run test:browser, CI.
+ */
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+
+const ROOT = new URL('..', import.meta.url).pathname;
+const require = createRequire(import.meta.url);
+const databaseUrl = process.env.GETITALL_TEST_DATABASE_URL;
+if (!databaseUrl) { console.log('browser test skipped: GETITALL_TEST_DATABASE_URL not set'); process.exit(0); }
+if (!existsSync(join(ROOT, 'apps/console/out/index.html'))) { console.error('✗ build the console first (npm run build)'); process.exit(1); }
+
+const { chromium } = require('playwright');
+const { createPool, migrate, resetTestDatabase } = require(join(ROOT, 'packages/db/dist/index.js'));
+const { codeAt, currentStep } = require(join(ROOT, 'apps/api/dist/identity/totp.js'));
+const shots = process.env.SCREENSHOT_DIR;
+if (shots) mkdirSync(shots, { recursive: true });
+
+const port = await new Promise((resolve) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+const env = {
+  ...process.env, GETITALL_ENV: 'test', LOG_LEVEL: 'warn', PORT: String(port), DATABASE_URL: databaseUrl, DATABASE_REQUIRED: 'true',
+  GETITALL_SECRET_KEY: Buffer.alloc(32, 9).toString('base64'), MESSAGING_PROVIDER: 'log', GETITALL_RELEASE_DIR: ROOT, GETITALL_REVISION: 'browser',
+};
+const admin = (...args) => execFileSync(process.execPath, [join(ROOT, 'apps/api/dist/admin.js'), ...args], { env, encoding: 'utf8' });
+const loginCode = (phone) => /Login code (\d{6})/.exec(admin('login-code', phone))[1];
+
+const pool = createPool(databaseUrl, 'browser-setup');
+await resetTestDatabase(pool);
+await migrate(pool, join(ROOT, 'db', 'migrations'));
+await pool.end();
+admin('bootstrap-owner', 'Owner One', '9000000001');
+
+const api = spawn(process.execPath, [join(ROOT, 'apps/api/dist/main.js')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+let apiLog = '';
+api.stdout.on('data', (d) => { apiLog += d; });
+api.stderr.on('data', (d) => { apiLog += d; });
+const base = `http://127.0.0.1:${port}`;
+for (let i = 0; i < 50; i++) {
+  if (await fetch(`${base}/health`).then((r) => r.ok, () => false)) break;
+  await new Promise((r) => setTimeout(r, 200));
+}
+
+const browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH } : {});
+const problems = [];
+let step = 0;
+async function newPage() {
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  page.on('console', (m) => { if (m.type() === 'error' && !/status of 40[134]/.test(m.text())) problems.push(m.text()); });
+  page.on('pageerror', (e) => problems.push(e.message));
+  return page;
+}
+const shot = async (page, name) => { if (shots) await page.screenshot({ path: join(shots, `${String(++step).padStart(2, '0')}-${name}.png`), fullPage: true }); };
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+
+/** Phone code, then the authenticator (enrolling on first login); returns the page on the console home. */
+async function logIn(page, phone, name) {
+  await page.goto(`${base}/`);
+  await page.waitForURL('**/console/login/');
+  await page.getByLabel('Mobile number').fill(phone);
+  await page.getByRole('button', { name: 'Send code' }).click();
+  await page.getByLabel('Login code').fill(loginCode(phone));
+  await shot(page, `login-code-${phone.slice(-1)}`);
+  await page.getByRole('button', { name: 'Log in' }).click();
+  const secret = await page.getByTestId('mfa-secret').textContent();
+  await shot(page, `authenticator-${phone.slice(-1)}`);
+  await page.getByLabel('Code from the app').fill(codeAt(secret, currentStep()));
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  await page.waitForURL(`${base}/console/`);
+  await page.getByText(name, { exact: true }).first().waitFor();
+}
+
+try {
+  const owner = await newPage();
+  await logIn(owner, '9000000001', 'Owner One');
+  await shot(owner, 'home');
+
+  // Places: India › Karnataka › Bengaluru › HSR Layout (with pincodes).
+  await owner.getByRole('navigation').getByRole('link', { name: 'Places' }).click();
+  await owner.getByRole('link', { name: 'India' }).click();
+  const add = async (button, name, code, extra) => {
+    await owner.getByRole('button', { name: button }).click();
+    const dialog = owner.locator('dialog[open]');
+    await dialog.getByLabel('Name', { exact: true }).fill(name);
+    await dialog.getByLabel('Code', { exact: true }).fill(code);
+    if (extra) await extra(dialog);
+    await dialog.getByRole('button', { name: button }).click();
+    await owner.getByRole('heading', { name, exact: true }).waitFor();
+  };
+  await add('Add state', 'Karnataka', 'KA', (d) => d.getByLabel('GST state code').fill('29'));
+  await add('Add city', 'Bengaluru', 'BLR');
+  await add('Add area', 'HSR Layout', 'HSR', (d) => d.getByLabel('Pincodes').fill('560102, 560068'));
+  await owner.getByRole('button', { name: 'All places' }).click();
+  await owner.getByLabel('Pincode, or latitude, longitude').fill('560102');
+  await owner.getByRole('button', { name: 'Check' }).click();
+  await owner.getByText('Served by').waitFor();
+  check((await owner.getByText('Served by').textContent()).includes('HSR Layout'), 'pincode 560102 should resolve to HSR Layout');
+  await shot(owner, 'places');
+
+  // People: add two people; the checker gets platform_admin by break-glass so a second person exists.
+  await owner.getByRole('navigation').getByRole('link', { name: 'People and access' }).click();
+  for (const [name, phone] of [['City Lead', '9000000002'], ['Second Admin', '9000000003']]) {
+    await owner.getByRole('button', { name: 'Add person' }).click();
+    const dialog = owner.locator('dialog[open]');
+    await dialog.getByLabel('Full name').fill(name);
+    await dialog.getByLabel('Mobile number').fill(phone);
+    await dialog.getByRole('button', { name: 'Add' }).click();
+    await owner.getByRole('heading', { name, exact: true }).waitFor();
+  }
+  admin('grant', '9000000003', 'platform_admin');
+  await owner.getByRole('cell', { name: 'City Lead' }).click();
+  await owner.getByRole('button', { name: 'Give a role' }).click();
+  const grant = owner.locator('dialog[open]');
+  await grant.getByLabel('Role').selectOption('city_manager');
+  await grant.getByLabel('Where').selectOption({ label: 'India › Karnataka › Bengaluru (city)' });
+  await grant.getByRole('button', { name: 'Request' }).click();
+  await owner.getByText('Sent for approval').waitFor();
+  await shot(owner, 'people');
+
+  // The maker cannot approve their own request.
+  await owner.getByRole('navigation').getByRole('link', { name: /Approvals/ }).click();
+  await owner.getByRole('cell', { name: /City Lead as City manager/ }).click();
+  await owner.getByText('You made this request').waitFor();
+  check(await owner.getByRole('button', { name: 'Approve', exact: true }).count() === 0, 'the maker must not see Approve');
+
+  // Settings: a plain change applies now; a risky one waits for approval.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Settings' }).click();
+  const row = (label) => owner.getByRole('row').filter({ has: owner.getByText(label, { exact: true }) });
+  await row('One-time code lifetime').getByRole('button', { name: 'Change' }).click();
+  let dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('New value').fill('420');
+  await dialog.getByLabel('Why (kept in the history)').fill('browser test');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await owner.getByText('One-time code lifetime: changed.').waitFor();
+  check((await row('One-time code lifetime').textContent()).includes('420 seconds'), 'the new value should show');
+  await row('Wrong code attempts').getByRole('button', { name: 'Change' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('New value').fill('4');
+  await dialog.getByRole('button', { name: 'Request change' }).click();
+  await owner.getByText('Wrong code attempts: sent for approval').waitFor();
+  await shot(owner, 'settings');
+
+  // A second person approves both requests.
+  const checker = await newPage();
+  await logIn(checker, '9000000003', 'Second Admin');
+  await checker.getByRole('navigation').getByRole('link', { name: /Approvals/ }).click();
+  for (const summary of [/City Lead as City manager/, /Wrong code attempts/]) {
+    await checker.getByRole('cell', { name: summary }).click();
+    await checker.getByRole('button', { name: 'Approve', exact: true }).click();
+    await checker.getByText('approved', { exact: true }).first().waitFor();
+  }
+  await shot(checker, 'approved');
+
+  // The owner sees the effect and the record.
+  await owner.reload();
+  await owner.getByRole('navigation').getByRole('link', { name: 'Settings' }).click();
+  await row('Wrong code attempts').getByText('4', { exact: true }).waitFor();
+  await owner.getByRole('navigation').getByRole('link', { name: 'People and access' }).click();
+  await owner.getByRole('cell', { name: 'City Lead' }).click();
+  await owner.getByRole('cell', { name: 'Bengaluru (city)' }).waitFor();
+  await owner.getByRole('navigation').getByRole('link', { name: 'Audit log' }).click();
+  await owner.getByLabel('Action starts with').fill('settings.');
+  await owner.getByRole('button', { name: 'Filter' }).click();
+  await owner.getByRole('cell', { name: 'settings.value.changed' }).first().waitFor();
+  await shot(owner, 'audit');
+  // Search jumps to a record even on the screen already open (the query string alone changes).
+  await owner.getByRole('navigation').getByRole('link', { name: 'People and access' }).click();
+  await owner.getByRole('cell', { name: 'City Lead' }).click();
+  await owner.getByRole('heading', { name: 'City Lead', exact: true }).waitFor();
+  await owner.getByPlaceholder('Search places, people, roles, settings').fill('Second');
+  await owner.locator('.results').getByRole('link', { name: /Second Admin/ }).click();
+  await owner.getByRole('heading', { name: 'Second Admin', exact: true }).waitFor();
+
+  // A city manager starts Places at their own city and can open what is inside it.
+  const lead = await newPage();
+  await logIn(lead, '9000000002', 'City Lead');
+  await lead.getByRole('navigation').getByRole('link', { name: 'Places' }).click();
+  await lead.getByRole('link', { name: 'Bengaluru' }).click();
+  await lead.getByRole('heading', { name: 'Bengaluru', exact: true }).waitFor();
+  await lead.getByRole('link', { name: 'HSR Layout' }).click();
+  await lead.getByRole('heading', { name: 'HSR Layout', exact: true }).waitFor();
+  check(await lead.getByRole('button', { name: 'India' }).count() === 0, 'places above the scope are not offered');
+  await shot(lead, 'city-manager-places');
+
+  await owner.getByRole('button', { name: 'Log out' }).click();
+  await owner.waitForURL('**/console/login/');
+  await owner.goto(`${base}/console/settings/`);
+  await owner.waitForURL('**/console/login/');
+
+  if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate in the console on port ${port}`);
+} catch (error) {
+  console.error('✗ ' + (error.stack ?? error));
+  if (problems.length) console.error(problems.join('\n'));
+  console.error(apiLog.slice(-3000));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  api.kill('SIGTERM');
+}

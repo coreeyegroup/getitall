@@ -8,11 +8,13 @@
  *   token to its owner at login.
  * Dependencies: services, core (actor, validate, errors). Consumers: app.module.
  */
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { LEVELS as ROLE_LEVELS } from '@getitall/permissions';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { LEVELS as ROLE_LEVELS, PERMISSIONS } from '@getitall/permissions';
 import { AllowPendingMfa, CurrentActor, Meta, Public, type Actor, type RequestMeta } from './core/actor';
 import { unauthorised } from './core/errors';
 import { Input, normalisePhone } from './core/validate';
+import { clearSessionCookie, setSessionCookie } from './core/session-cookie';
 import { AuditService } from './audit/audit.service';
 import { ApprovalsService } from './approvals/approvals.service';
 import { CENTRE_TYPES, GeographyService, LEVELS, STATUSES, type NodeLevel } from './geography/geography.service';
@@ -46,14 +48,19 @@ export class AuthController {
   }
 
   @Public() @Post('otp/verify') @HttpCode(200)
-  async verify(@Body() body: unknown, @Meta() meta: RequestMeta) {
+  async verify(@Body() body: unknown, @Meta() meta: RequestMeta, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
     const input = new Input(body);
     const phone = phoneOf(input);
     const code = input.required('code', { pattern: /^\d{6}$/, patternHint: 'must be 6 digits' });
+    // The console asks for an HttpOnly cookie instead of a token its scripts could read.
+    const cookie = input.raw('session') === 'cookie';
+    if (input.raw('session') !== undefined && !cookie) input.problem('session', "must be 'cookie' when given");
     input.done();
     const result = await this.auth.verifyCode(phone, code, meta);
     if (!result.ok) throw unauthorised('The code is wrong or has expired.');
-    const { ok: _ok, ...session } = result;
+    const { ok: _ok, token, ...session } = result;
+    if (!cookie) return { token, ...session };
+    setSessionCookie(request, response, token, new Date(session.expiresAt));
     return session;
   }
 
@@ -61,7 +68,10 @@ export class AuthController {
   me(@CurrentActor() actor: Actor) { return this.auth.me(actor); }
 
   @AllowPendingMfa() @Post('logout') @HttpCode(200)
-  logout(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta) { return this.auth.logout(actor, meta); }
+  logout(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    clearSessionCookie(request, response);
+    return this.auth.logout(actor, meta);
+  }
 
   @AllowPendingMfa() @Post('mfa/enrol') @HttpCode(200)
   enrol(@CurrentActor() actor: Actor) { return this.auth.enrolMfa(actor); }
@@ -125,6 +135,9 @@ export class GeographyController {
     input.done();
     return this.geography.update(actor, meta, id, change);
   }
+
+  @Get('centres/:centreId/areas')
+  centreAreas(@CurrentActor() actor: Actor, @Param('centreId', ParseUUIDPipe) centreId: string) { return this.geography.centreAreas(actor, centreId); }
 
   @Put('centres/:centreId/areas/:areaId')
   link(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('centreId', ParseUUIDPipe) centreId: string, @Param('areaId', ParseUUIDPipe) areaId: string, @Body() body: unknown) {
@@ -191,6 +204,10 @@ export class IdentityController {
 
   @Post('people/:id/mfa-reset') @HttpCode(200)
   resetMfa(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string) { return this.auth.resetMfa(actor, meta, id); }
+
+  /** The permission catalogue, so the console can show and pick permissions without a copy of the list. */
+  @Get('permissions')
+  permissions() { return { data: PERMISSIONS }; }
 
   @Get('departments')
   departments(@CurrentActor() actor: Actor) { return this.identity.listDepartments(actor); }

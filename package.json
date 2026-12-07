@@ -1,6 +1,6 @@
 {
   "name": "getitall",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "private": true,
   "description": "GETITALL platform monorepo (rebuild). The 0.16 build at the repository root keeps its own files until it is replaced.",
   "license": "UNLICENSED",
@@ -12,23 +12,26 @@
     "packages/db",
     "packages/permissions",
     "apps/api",
-    "apps/worker"
+    "apps/worker",
+    "apps/console"
   ],
   "scripts": {
-    "build": "tsc -b apps/api apps/worker",
-    "typecheck": "tsc -b apps/api apps/worker && echo typecheck OK",
+    "build": "tsc -b apps/api apps/worker && npm run --silent build -w @getitall/console",
+    "typecheck": "tsc -b apps/api apps/worker && tsc -p apps/console/tsconfig.json && echo typecheck OK",
     "lint": "node scripts/lint.mjs",
-    "test": "npm run build && node --test --test-concurrency=1 \"packages/*/dist/**/*.spec.js\" \"apps/*/dist/**/*.spec.js\"",
+    "test": "tsc -b apps/api apps/worker && node --test --test-concurrency=1 \"packages/*/dist/**/*.spec.js\" \"apps/*/dist/**/*.spec.js\"",
     "test:e2e": "npm run build && node scripts/smoke.mjs",
     "migrate": "node packages/db/dist/cli.js migrate",
     "start:api": "node apps/api/dist/main.js",
     "start:worker": "node apps/worker/dist/main.js",
-    "clean": "rm -rf apps/*/dist packages/*/dist apps/*/tsconfig.tsbuildinfo packages/*/tsconfig.tsbuildinfo"
+    "clean": "rm -rf apps/*/dist packages/*/dist apps/*/tsconfig.tsbuildinfo packages/*/tsconfig.tsbuildinfo",
+    "test:browser": "npm run build && node scripts/browser.mjs"
   },
   "devDependencies": {
     "@types/express": "^5.0.3",
     "@types/node": "^24.10.0",
     "@types/pg": "^8.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "playwright": "^1.65.2"
   }
 }

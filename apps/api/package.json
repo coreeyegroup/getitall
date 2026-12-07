@@ -1,6 +1,6 @@
 {
   "name": "@getitall/api",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "private": true,
   "main": "dist/main.js",
   "dependencies": {
@@ -11,6 +11,7 @@
     "@nestjs/platform-express": "^12.6.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
-    "@getitall/permissions": "*"
+    "@getitall/permissions": "*",
+    "express": "^5.3.0"
   }
 }
