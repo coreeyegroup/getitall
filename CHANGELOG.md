@@ -4,6 +4,33 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.23.0] · 2026-12-07 · Agent: Claude
+- **Phase 2 pricing and buyers** (DEC-34, MW-16; `docs/rebuild/PHASE2.md`; migration 005, schemas `pricing` and
+  `accounts`).
+  - Price lists for everyone, a buyer type, a buyer group or one account (contract prices), for the platform or a
+    state, city or area, with GST included or not and optional start and end dates (scheduled changes). Lines per
+    variant and pack with a struck-through price, volume breaks and minimum, maximum and step quantities. Never above
+    MRP. Rules fill a list from another (business = retail − 8%, rounded to ₹…9) and keep prices set by hand.
+  - A second person approves changes to live prices beyond 20% (`pricing.max_change_bp`) and quotes more than 10%
+    below list (`pricing.quote_discount_approval_bp`). Every price a line ever had is kept (append-only history).
+  - "Why this price?": one fixed order (accepted quote, account, group, buyer type, everyone; narrowest place;
+    newest; volume break), the price with and without GST, the total, every list considered and why it lost, and why
+    an item cannot be bought (account not active, buyer type off at the place, not available, quantity rules).
+  - Quotes for accounts: catalogue or free-text lines, Good, Better and Best options, validity (setting
+    `pricing.quote_validity_days`), send, accept or decline (recorded by staff for now), back to draft.
+  - Business and institution accounts: sites with GSTIN (check digit and state code checked, placed in their area
+    by pincode), people with roles per site, agreements, payment terms and buying rules (recorded; enforced from
+    Phase 3, credit from Phase 5), activation only by a second person with `accounts:verify`. Buyer groups.
+  - Roles `pricing_manager` and `institutional_sales`; permissions `pricing:read|manage|quotes`,
+    `accounts:read|manage|verify`. Settings group Pricing (also `pricing.business_gst_display`).
+  - Console: Price lists, Why this price?, Quotes, Business and institution accounts, Buyer groups.
+- Fix: people who may read the catalogue only in their own city (city and area managers, auditors) were refused the
+  catalogue screens; the catalogue and price lists are now readable by anyone who holds the read permission anywhere.
+- Verified: 53 API tests (new: the full pricing and accounts flow, pricing rules and GSTIN unit tests), browser test
+  (adds a price list, refuses a price above MRP, explains the price for an area, creates a business account and sends
+  it for verification), lint, types, smoke, both release checks.
+- Not verified: on core-node (owner runs the update below). Next: 0.24.0 partners.
+
 ## [0.22.0] · 2026-12-07 · Agent: Claude
 - **Phase 2 begins: the catalogue** (DEC-33, MW-15; `docs/rebuild/PHASE2.md`). One category tree for products and
   services (migration 004, schema `catalogue`) with HSN/SAC, GST rate, packaged-goods flag, return days, buyer types

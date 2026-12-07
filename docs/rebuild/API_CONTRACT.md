@@ -27,7 +27,7 @@ with each module and the typed client in `packages/api-client` is generated from
 | Webhooks out (Option, Phase 8) | Signed, retried with back-off, event catalogue versioned like the API |
 | Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` from the API; HTTPS and HSTS at Caddy |
 
-## Endpoints that exist now (0.22.0)
+## Endpoints that exist now (0.23.0)
 
 All under `/api/v1` except `/health`. Every route needs `Authorization: Bearer <token>` except the three marked
 *public*. The console (served at `/console`, same origin) instead logs in with `"session": "cookie"`: the API sets
@@ -81,3 +81,19 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | `GET /catalogue/availability?nodeId=` | `catalogue:read` | Switches set at one place (none = whole platform) |
 | `PUT /catalogue/availability` | `catalogue:availability` at the place | `subjectType` (category or item), `subjectId`, `nodeId`, `kind` (`on`, `off`, `inherit`), optional `buyerTypes`, `validFrom`, `validTo`, `note`; not for centres |
 | `GET /catalogue/availability/explain?itemId=&nodeId=&buyerType=` | `catalogue:read` | Whether a listing can be offered at a place, for which buyers, and every reason |
+| `GET /accounts/organisations` · `GET /accounts/organisations/{id}` | `accounts:read` (by the account's place) | Business and institution accounts (filters `buyerType`, `status`, `q` incl. GSTIN) · one account with sites, people, agreements, groups |
+| `POST /accounts/organisations` · `PATCH /accounts/organisations/{id}` | `accounts:manage` at the place | `buyerType`, `type`, `legalName`, `tradeName`, `pan`, `homeNodeId`, `paymentTerms` (prepaid, pay_on_delivery, credit Net 7–90: recorded only), `buyingRules`; suspend, reactivate, close |
+| `POST /accounts/organisations/{id}/activate` | `accounts:manage` | `note` → approval `accounts.organisation.activate` decided by someone else with `accounts:verify` (business: a site with a GSTIN; institution: a GSTIN or an agreement) |
+| `POST /accounts/organisations/{id}/sites` · `PATCH /accounts/sites/{id}` | `accounts:manage` | Sites: address, pincode (placed in its area), GSTIN (check digit and state code checked), billing or delivery |
+| `POST /accounts/organisations/{id}/members` · `POST /accounts/members/{id}/remove` | `accounts:manage` | People on the account: admin, buyer, approver, finance, site manager, optionally per site |
+| `POST /accounts/organisations/{id}/agreements` · `POST /accounts/agreements/{id}/end` | `accounts:manage` | Agreements, rate contracts and purchase orders with dates and a document link |
+| `GET/POST /accounts/groups` · `GET/PATCH /accounts/groups/{id}` · `POST /accounts/groups/{id}/members` | `accounts:read` / `manage` | Buyer groups of accounts and people (`present: false` removes) |
+| `GET /pricing/lists` · `GET /pricing/lists/{id}` | `pricing:read` | Price lists · one list with its lines and rules |
+| `POST /pricing/lists` · `PATCH /pricing/lists/{id}` | `pricing:manage` at the list's place | `targetType` everyone, buyer_type, group or organisation; `nodeId`; `includesGst`; `validFrom`/`validTo` (schedule changes); draft → active → retired |
+| `PUT /pricing/lists/{id}/lines` | `pricing:manage` | `variantId`, `packId`, `pricePaise`, `strikePaise`, `breaks` [{`minQty`, `pricePaise`}], `minQty`, `maxQty`, `stepQty`. Never above MRP (GST included). A change to an active list beyond `pricing.max_change_bp` returns an approval request `pricing.line.change` |
+| `POST /pricing/lines/{id}/retire` · `GET /pricing/lines/{id}/history` | `pricing:manage` / `read` | Remove a price · every price the line had |
+| `POST /pricing/rules` · `POST /pricing/rules/{id}/apply` · `/retire` | `pricing:manage` | Rules fill a list from another (`adjustmentBp`, rounding none, rupee or ₹…9); prices set by hand are kept; big changes to an active list go to approval `pricing.rule.apply` |
+| `GET /pricing/resolve?variantId=&packId=&nodeId=&quantity=&buyerType=&organisationId=&personId=&at=` | `pricing:read` | Which price applies and why: accepted quote, then account, group, buyer type, everyone; narrowest place; newest; volume break; with and without GST; every list considered; reasons it cannot be bought |
+| `GET /pricing/quotes` · `GET /pricing/quotes/{id}` · `POST /pricing/quotes` | `pricing:read` / `pricing:quotes` at the place | Quotes for an account or person |
+| `PUT /pricing/quotes/{id}` | `pricing:quotes` | `version`, `lines` (option single or good/better/best, catalogue variant or free text, quantity, price), `title`, `validUntil`, `terms` |
+| `POST /pricing/quotes/{id}/send` · `/respond` | `pricing:quotes` | Send (approval `pricing.quote.send` when the discount is above `pricing.quote_discount_approval_bp`) · `decision` accept (with `option`), reject or withdraw |

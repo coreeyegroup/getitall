@@ -39,6 +39,12 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('catalogue:manage', 'Create and change categories, attributes, brands, skills, and draft products and services', false, false),
   define('catalogue:review', 'Publish products and services, and approve what others submit', false, false),
   define('catalogue:availability', 'Switch categories, products and services on or off in places in scope', false, true),
+  define('pricing:read', 'See price lists, rules, price history and quotes, and ask which price applies', true, false),
+  define('pricing:manage', 'Create and change price lists, lines and rules for places in scope (large changes need approval)', false, true),
+  define('pricing:quotes', 'Create and send quotes for places in scope (large discounts need approval)', false, true),
+  define('accounts:read', 'See business and institution accounts, buyer groups, sites and people in scope', true, true),
+  define('accounts:manage', 'Create and change business and institution accounts, sites, people, agreements and buyer groups in scope', false, true),
+  define('accounts:verify', 'Verify and activate business and institution accounts made by someone else', false, true),
 ];
 
 const BY_KEY = new Map(PERMISSIONS.map((p) => [p.key, p]));
