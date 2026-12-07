@@ -12,19 +12,19 @@ pass.* Release 0.19.0 delivers the back end of the whole phase; the console scre
 |---|---|---|
 | Login: phone one-time codes | Done: 6-digit codes, lifetime, wrong-guess lock and request limits from settings; same answer for every number; customer self sign-up switch | `apps/api/src/identity/auth.service.ts` |
 | Sessions | Done: opaque tokens (only SHA-256 stored), staff and customer lifetimes, logout, ended when a person is disabled | same |
-| Staff two-factor | Done: authenticator apps (RFC 6238), secrets encrypted with AES-256-GCM, codes single-use, admin reset | `identity/totp.ts` |
+| Staff two-factor | Done: authenticator apps (RFC 6238), secrets encrypted with AES-256-GCM, codes single-use, lock after repeated wrong codes (all sessions end), admin reset | `identity/totp.ts` |
 | Staff single sign-on (OpenID Connect, Keycloak) | Not started: kept as the ADR 0004 option for when Core Eye has a company identity provider (DEC-29) | — |
 | Departments, roles, levels, permissions | Done: 22 departments and 5 starter roles as data; viewer roles read-only; permission changes need a second person | `identity/identity.service.ts`, `packages/permissions` |
 | Scoped access (role × place × level × organisation) | Done: one pure check used by every service; lists filtered to scope; partners limited to their organisation | `packages/permissions`, `core/access.service.ts` |
 | Role grants with maker-checker | Done: requests need a different approver who holds the permission in scope; nobody grants beyond their own access; revoke is immediate | `approvals/approvals.service.ts` |
 | Geography tree | Done: country > state > city > area > centre, statuses (planned to closed), GST state code, area pincodes (one open area each) and GeoJSON polygons, centre types, centres serving areas, optimistic locking | `geography/` |
 | Address to area | Done: pincode first, then polygon (smallest wins); PostGIS index when areas grow | `geography/geography.service.ts` |
-| Settings engine | Done: 20 settings in 8 groups including D-1, D-3, D-4, D-5 defaults; platform, state, city, area, centre scopes; inheritance; scheduled changes; reset; history; risky ones through approval | `settings/` |
+| Settings engine | Done: 22 settings in 8 groups including D-1, D-3, D-4, D-5 defaults; platform, state, city, area, centre scopes; inheritance; scheduled changes; reset; history; risky ones through approval | `settings/` |
 | Feature switches | Done as boolean settings (`feature.*`) with the same scopes and approvals | `settings/registry.ts` |
 | Audit log | Done: every change in the same transaction; append-only by database trigger; scoped reading; no full phone numbers | `audit/`, migration 002 |
-| Notification adapters | Done: one messaging contract; `log` adapter until a provider is connected; signed `webhook` adapter for any SMS or WhatsApp provider; every attempt recorded masked | `messaging/` |
+| Notification adapters | Done: one messaging contract; `log` adapter (no delivery, nothing secret logged; `admin login-code` meanwhile); signed `webhook` adapter for any SMS or WhatsApp provider; every attempt recorded masked | `messaging/` |
 | Global search | Done (API): places, people, roles, settings, limited to what the caller may read; behind a feature switch | `search/` |
-| Server administration | Done: `bash ./getitall platform admin bootstrap-owner | grant | staff | reset-mfa`, audited as break-glass | `apps/api/src/admin.ts` |
+| Server administration | Done: `bash ./getitall platform admin bootstrap-owner | grant | staff | reset-mfa | login-code`, audited as break-glass | `apps/api/src/admin.ts` |
 | Console shell (screens) | Next release (0.20.0): Next.js console with login, tree, people, roles, approvals inbox, settings centre, audit and search over this API | — |
 
 ## Exit-gate check

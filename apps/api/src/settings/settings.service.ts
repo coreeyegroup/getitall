@@ -45,45 +45,52 @@ export class SettingsService implements OnModuleInit {
     this.approvals.register('settings.change', (client, request, checker, meta) => this.apply(client, checker, meta, request.payload as unknown as StoredChange, request));
   }
 
-  /** Effective value of one setting at a place (node path), for use by other modules. */
+  /**
+   * The latest row per scope at a time (a scope's current state), most specific scope first. A 'reset' row means
+   * the scope has no override, so the next less specific scope decides.
+   */
+  private async timeline(db: Db, path: readonly string[], key: string | null) {
+    const { rows } = await db.query(
+      `select distinct on (key, scope_node_id) key, scope_node_id as "scopeNodeId", kind, value, valid_from as "validFrom",
+              coalesce(array_position($1::uuid[], scope_node_id), 0) as depth
+         from settings.values
+        where status = 'active' and valid_from <= now() and (scope_node_id is null or scope_node_id = any($1::uuid[]))
+          and ($2::text is null or key = $2)
+        order by key, scope_node_id, valid_from desc, created_at desc`,
+      [path, key],
+    );
+    return rows.filter((r) => r.kind === 'set').sort((x, y) => y.depth - x.depth);
+  }
+
+  /** Effective value of one setting at a place, for use by other modules. */
   async value<T = unknown>(key: string, nodeId: string | null = null, db: Db = this.db.pool): Promise<T> {
     const def = settingDefinition(key);
     if (!def) throw new Error(`unknown setting ${key}`);
     const path = nodeId ? (await this.access.target(nodeId, db)).path : [];
-    const { rows } = await db.query(
-      `select value from settings.values
-        where key = $1 and status = 'active' and valid_from <= now() and (valid_to is null or valid_to > now())
-          and (scope_node_id is null or scope_node_id = any($2::uuid[]))
-        order by coalesce(array_position($2::uuid[], scope_node_id), 0) desc, valid_from desc limit 1`,
-      [key, path],
-    );
+    const rows = await this.timeline(db, path, key);
     return (rows.length ? rows[0].value : def.default) as T;
   }
 
   async effective(actor: Actor, nodeId: string | null) {
     const target = await this.access.target(nodeId);
     if (!allows(actor.assignments, 'settings:read', target)) throw forbidden();
-    const { rows } = await this.db.pool.query(
-      `select key, value, scope_node_id as "scopeNodeId", valid_from as "validFrom", valid_to as "validTo",
-              coalesce(array_position($1::uuid[], scope_node_id), 0) as depth
-         from settings.values
-        where status = 'active' and (valid_to is null or valid_to > now()) and (scope_node_id is null or scope_node_id = any($1::uuid[]))
-        order by key, depth desc, valid_from desc`,
+    const current = await this.timeline(this.db.pool, [...target.path], null);
+    const { rows: upcoming } = await this.db.pool.query(
+      `select key, scope_node_id as "scopeNodeId", kind, value, valid_from as "validFrom" from settings.values
+        where status = 'active' and valid_from > now() and (scope_node_id is null or scope_node_id = any($1::uuid[]))
+        order by valid_from`,
       [target.path],
     );
-    const now = Date.now();
     return {
       nodeId,
       data: SETTINGS.map((def) => {
-        const mine = rows.filter((r) => r.key === def.key);
-        const current = mine.find((r) => new Date(r.validFrom).getTime() <= now);
-        const scheduled = mine.filter((r) => new Date(r.validFrom).getTime() > now).map((r) => ({ value: r.value, scopeNodeId: r.scopeNodeId, validFrom: r.validFrom }));
+        const winner = current.find((r) => r.key === def.key);
         return {
           ...def,
-          value: current ? current.value : def.default,
-          source: current ? (current.scopeNodeId === null ? 'platform' : current.scopeNodeId === nodeId ? 'this scope' : 'inherited') : 'default',
-          sourceNodeId: current?.scopeNodeId ?? null,
-          scheduled,
+          value: winner ? winner.value : def.default,
+          source: winner ? (winner.scopeNodeId === null ? 'platform' : winner.scopeNodeId === nodeId ? 'this scope' : 'inherited') : 'default',
+          sourceNodeId: winner?.scopeNodeId ?? null,
+          scheduled: upcoming.filter((r) => r.key === def.key).map((r) => ({ kind: r.kind, value: r.kind === 'set' ? r.value : null, scopeNodeId: r.scopeNodeId, validFrom: r.validFrom })),
         };
       }),
     };
@@ -93,7 +100,7 @@ export class SettingsService implements OnModuleInit {
     if (!settingDefinition(key)) throw notFound('Setting');
     await this.access.require(actor, 'settings:read', scopeNodeId);
     const { rows } = await this.db.pool.query(
-      `select v.id, v.value, v.valid_from as "validFrom", v.valid_to as "validTo", v.note, v.created_at as "createdAt",
+      `select v.id, v.kind, v.value, v.valid_from as "validFrom", v.note, v.created_at as "createdAt",
               c.name as "changedBy", a.name as "approvedBy", v.approval_id as "approvalId"
          from settings.values v left join identity.persons c on c.id = v.created_by left join identity.persons a on a.id = v.approved_by
         where v.key = $1 and v.scope_node_id is not distinct from $2 order by v.valid_from desc, v.created_at desc limit 200`,
@@ -130,28 +137,20 @@ export class SettingsService implements OnModuleInit {
   }
 
   private async apply(client: PoolClient, actor: AnyActor, meta: RequestMeta, change: StoredChange, approval: ApprovalRequest | null) {
+    // Rows are never edited: a change or reset is a new row on the scope's timeline, so later schedules stay intact.
     const validFrom = new Date(change.validFrom) < new Date() ? new Date() : new Date(change.validFrom);
-    // The value in force (or scheduled earlier) at this scope ends where the new one starts; later schedules stay.
+    const id = uuidv7();
     await client.query(
-      `update settings.values set valid_to = $3 where key = $1 and scope_node_id is not distinct from $2 and status = 'active'
-          and valid_from <= $3 and (valid_to is null or valid_to > $3)`,
-      [change.key, change.scopeNodeId, validFrom],
+      `insert into settings.values (id, key, scope_node_id, kind, value, valid_from, note, created_by, approved_by, approval_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [id, change.key, change.scopeNodeId, change.reset ? 'reset' : 'set', JSON.stringify(change.reset ? null : change.value), validFrom, change.note,
+        approval ? approval.makerId : 'personId' in actor ? actor.personId : null, approval && 'personId' in actor ? actor.personId : null, approval?.id ?? null],
     );
-    let id: string | null = null;
-    if (!change.reset) {
-      id = uuidv7();
-      await client.query(
-        `insert into settings.values (id, key, scope_node_id, value, valid_from, status, note, created_by, approved_by, approval_id)
-         values ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9)`,
-        [id, change.key, change.scopeNodeId, JSON.stringify(change.value), validFrom, change.note,
-          approval ? approval.makerId : 'personId' in actor ? actor.personId : null, approval && 'personId' in actor ? actor.personId : null, approval?.id ?? null],
-      );
-    }
     await this.audit.write(client, actor, meta, {
       action: change.reset ? 'settings.value.reset' : 'settings.value.changed', subjectType: 'settings.value', subjectId: change.key,
       scopeNodeId: change.scopeNodeId, detail: { value: change.value, validFrom: validFrom.toISOString(), approvalId: approval?.id ?? null, note: change.note },
     });
-    return { applied: true as const, id, key: change.key, scopeNodeId: change.scopeNodeId, value: change.value, validFrom };
+    return { applied: true as const, id, key: change.key, scopeNodeId: change.scopeNodeId, reset: change.reset, value: change.value, validFrom };
   }
 
   private async scopeLevel(db: Db, nodeId: string | null): Promise<ScopeLevel> {

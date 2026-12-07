@@ -87,7 +87,8 @@ export class IdentityService implements OnModuleInit {
       (await Promise.all(assignments.filter((a) => a.scopeNodeId).map(async (a) => allows(actor.assignments, 'identity:people:read', await this.access.target(a.scopeNodeId))))).some(Boolean) ||
       actor.personId === id;
     if (!visible) throw notFound('Person');
-    return { ...person, assignments };
+    const fullContact = allows(actor.assignments, 'identity:people:read', PLATFORM) || actor.personId === id;
+    return { ...person, ...(fullContact ? {} : { phone: maskPhone(person.phone), email: person.email ? '***' : null }), assignments };
   }
 
   async createPerson(actor: AnyActor, meta: RequestMeta, input: { name: string; phone: string; email?: string }, db?: PoolClient) {

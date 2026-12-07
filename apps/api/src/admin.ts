@@ -5,7 +5,7 @@
  *   loses their phone or authenticator must not be locked out for good. Shell access to the server is the trust
  *   anchor for these few actions; every one is audited as "system:cli" and marked break-glass.
  * Purpose: bootstrap-owner (only while no active owner exists), grant (role to a person, optional scope), staff
- *   (list people holding roles), reset-mfa.
+ *   (list people holding roles), reset-mfa, login-code (prints a code on this terminal only, never to a log).
  * Must never: run over HTTP, print one-time codes or tokens, or bootstrap a second owner silently.
  * Dependencies: app.module services, @getitall/env. Consumers: release bin/admin wrapper (scripts/deploy.sh).
  */
@@ -17,12 +17,14 @@ import { DbService } from './core/db.service';
 import { normalisePhone } from './core/validate';
 import { AuditService } from './audit/audit.service';
 import { IdentityService } from './identity/identity.service';
+import { AuthService } from './identity/auth.service';
 
 const USAGE = `Usage:
   admin bootstrap-owner "Full Name" PHONE     first owner (only while there is none)
   admin grant PHONE ROLE_CODE [NODE_ID]       give a role (break-glass; normally use the console with approval)
   admin staff                                  list people holding roles
-  admin reset-mfa PHONE                        remove a lost authenticator (the person enrols again)`;
+  admin reset-mfa PHONE                        remove a lost authenticator (the person enrols again)
+  admin login-code PHONE                       print a login code here (until an SMS provider is connected)`;
 
 const meta = { requestId: `cli-${process.pid}` };
 const actor = { system: 'system:cli' };
@@ -98,6 +100,12 @@ async function main(args: string[]): Promise<number> {
         console.log(`Authenticator removed for ${person.name}; they set it up again at next login.`);
         return 0;
       });
+    }
+
+    if (command === 'login-code') {
+      const issued = await app.get(AuthService).issueCodeFromServer(phoneOf(rest[0]));
+      console.log(`Login code ${issued.code} (valid ${Math.round(issued.expiresInSeconds / 60)} minutes, once). Recorded in the audit log.`);
+      return 0;
     }
 
     throw new Error(USAGE);

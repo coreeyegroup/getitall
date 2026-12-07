@@ -17,7 +17,7 @@ import { AccessService } from '../core/access.service';
 import { DbService } from '../core/db.service';
 import { badRequest, conflict, notFound, stale } from '../core/errors';
 import { AuditService } from '../audit/audit.service';
-import { pointInGeometry, validGeometry, type Geometry } from './polygon';
+import { geometryArea, pointInGeometry, validGeometry, type Geometry } from './polygon';
 
 export const LEVELS = ['country', 'state', 'city', 'area', 'centre'] as const;
 export type NodeLevel = (typeof LEVELS)[number];
@@ -161,7 +161,7 @@ export class GeographyService {
     if (input.lat !== undefined && input.lng !== undefined) {
       const { rows } = await this.db.pool.query(`select ${COLUMNS} from geography.nodes where level = 'area' and status <> 'closed' and polygon is not null`);
       const hits = rows.filter((row) => pointInGeometry([input.lng!, input.lat!], row.polygon));
-      hits.sort((a, b) => JSON.stringify(a.polygon).length - JSON.stringify(b.polygon).length);
+      hits.sort((a, b) => geometryArea(a.polygon) - geometryArea(b.polygon));
       if (hits.length) return { area: hits[0], matchedBy: 'polygon' as const };
     }
     return { area: null, matchedBy: null };

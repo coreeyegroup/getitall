@@ -3,7 +3,7 @@
  */
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { pointInGeometry, validGeometry, type Geometry } from './polygon';
+import { geometryArea, pointInGeometry, validGeometry, type Geometry } from './polygon';
 
 const square: Geometry = { type: 'Polygon', coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]] };
 
@@ -19,4 +19,11 @@ test('only closed rings of valid coordinates are accepted', () => {
   assert.equal(validGeometry({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1]]] }), false, 'open ring');
   assert.equal(validGeometry({ type: 'Polygon', coordinates: [[[0, 0], [200, 0], [1, 1], [0, 0]]] }), false);
   assert.equal(validGeometry({ type: 'Point', coordinates: [0, 0] }), false);
+});
+
+test('area: holes are subtracted, multipolygons added, precision does not matter', () => {
+  assert.equal(geometryArea(square), 96);
+  const big: Geometry = { type: 'Polygon', coordinates: [[[0, 0], [9, 0], [9, 9], [0, 9], [0, 0]]] };
+  const small: Geometry = { type: 'Polygon', coordinates: [[[1.1, 1.1], [1.9, 1.1], [1.9, 1.9], [1.1, 1.9], [1.1, 1.1]]] };
+  assert.ok(geometryArea(small) < geometryArea(big), 'a longer JSON text can still be the smaller area');
 });

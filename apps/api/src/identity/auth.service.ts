@@ -168,19 +168,62 @@ export class AuthService {
     });
   }
 
-  /** Confirms enrolment (first code) or verifies the second factor for this session. */
+  /**
+   * Confirms enrolment (first code) or verifies the second factor for this session. Wrong codes count per person
+   * (across sessions) in their own transaction; reaching the limit locks the factor and ends every session.
+   */
   async verifyMfa(actor: Actor, meta: RequestMeta, code: string) {
-    return this.db.tx(async (client) => {
-      const factor = (await client.query(`select secret_encrypted, confirmed_at, last_used_step from identity.totp_factors where person_id = $1 for update`, [actor.personId])).rows[0];
+    const maxFailures = await this.settings.value<number>('identity.mfa.max_failures');
+    const lockMinutes = await this.settings.value<number>('identity.mfa.lock_minutes');
+    const outcome = await this.db.tx(async (client) => {
+      const factor = (await client.query(
+        `select secret_encrypted, confirmed_at, last_used_step, failed_attempts, locked_until > now() as locked from identity.totp_factors where person_id = $1 for update`,
+        [actor.personId],
+      )).rows[0];
       if (!factor) throw badRequest('Set up an authenticator first.');
+      if (factor.locked) throw tooMany('Too many wrong authenticator codes. Try again later or ask an administrator.');
       const step = totp.verify(totp.decrypt(this.key(), factor.secret_encrypted), code);
-      if (step === null || (factor.last_used_step !== null && step <= Number(factor.last_used_step))) throw unauthorised('The authenticator code is wrong or was already used.');
-      await client.query(`update identity.totp_factors set last_used_step = $2, confirmed_at = coalesce(confirmed_at, now()) where person_id = $1`, [actor.personId, step]);
+      if (step === null || (factor.last_used_step !== null && step <= Number(factor.last_used_step))) {
+        const failures = factor.failed_attempts + 1;
+        const lock = failures >= maxFailures;
+        await client.query(
+          `update identity.totp_factors set failed_attempts = $2, locked_until = case when $3 then now() + make_interval(mins => $4) else locked_until end where person_id = $1`,
+          [actor.personId, lock ? 0 : failures, lock, lockMinutes],
+        );
+        if (lock) {
+          await client.query(`update identity.sessions set revoked_at = now() where person_id = $1 and revoked_at is null`, [actor.personId]);
+          await this.audit.write(client, actor, meta, { action: 'identity.mfa.locked', subjectType: 'identity.person', subjectId: actor.personId, detail: { failures } });
+        }
+        return { ok: false as const, lock };
+      }
+      await client.query(`update identity.totp_factors set last_used_step = $2, failed_attempts = 0, confirmed_at = coalesce(confirmed_at, now()) where person_id = $1`, [actor.personId, step]);
       await client.query(`update identity.sessions set mfa_verified = true where id = $1`, [actor.sessionId]);
       await this.audit.write(client, actor, meta, {
         action: factor.confirmed_at ? 'identity.mfa.verified' : 'identity.mfa.enrolled', subjectType: 'identity.person', subjectId: actor.personId, detail: {},
       });
-      return { verified: true };
+      return { ok: true as const, lock: false };
+    });
+    if (outcome.lock) throw tooMany('Too many wrong authenticator codes. You have been logged out; try again later.');
+    if (!outcome.ok) throw unauthorised('The authenticator code is wrong or was already used.');
+    return { verified: true };
+  }
+
+  /** A login code issued from the server command line (break-glass), for when no SMS provider is connected. */
+  async issueCodeFromServer(phone: string): Promise<{ code: string; expiresInSeconds: number }> {
+    const ttl = await this.settings.value<number>('identity.otp.ttl_seconds');
+    return this.db.tx(async (client) => {
+      const person = (await client.query(`select id, status from identity.persons where phone = $1`, [phone])).rows[0];
+      if (!person || person.status !== 'active') throw badRequest('No active person with that phone number.');
+      const id = uuidv7();
+      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      await client.query(
+        `insert into identity.otp_challenges (id, phone, code_hash, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))`,
+        [id, phone, this.codeHash(id, code), ttl],
+      );
+      await this.audit.write(client, { system: 'system:cli' }, { requestId: `cli-${process.pid}` }, {
+        action: 'identity.login_code.issued_on_server', subjectType: 'identity.person', subjectId: person.id, detail: { breakGlass: true },
+      });
+      return { code, expiresInSeconds: ttl };
     });
   }
 

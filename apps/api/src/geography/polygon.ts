@@ -2,7 +2,8 @@
  * GeoJSON polygon checks and point-in-polygon, used to resolve an address to an area until PostGIS indexes take over.
  *
  * Why it exists: areas may be drawn on a map; a customer location must resolve to the area containing it.
- * Purpose: validate GeoJSON Polygon and MultiPolygon shapes; ray-casting point-in-polygon with holes.
+ * Purpose: validate GeoJSON Polygon and MultiPolygon shapes; ray-casting point-in-polygon with holes; planar area
+ *   (outer rings minus holes) to pick the smallest of overlapping areas.
  * Must never: accept open rings or coordinates outside longitude -180..180 and latitude -90..90.
  * Dependencies: none. Consumers: geography.service, tests.
  */
@@ -44,4 +45,19 @@ function inPolygon(point: Position, rings: Position[][]): boolean {
 
 export function pointInGeometry(point: Position, geometry: Geometry): boolean {
   return geometry.type === 'Polygon' ? inPolygon(point, geometry.coordinates) : geometry.coordinates.some((poly) => inPolygon(point, poly));
+}
+
+function ringArea(ring: Position[]): number {
+  let sum = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) sum += (ring[j][0] + ring[i][0]) * (ring[j][1] - ring[i][1]);
+  return Math.abs(sum / 2);
+}
+
+function polygonArea(rings: Position[][]): number {
+  return Math.max(0, ringArea(rings[0]) - rings.slice(1).reduce((total, hole) => total + ringArea(hole), 0));
+}
+
+/** Planar area in square degrees: enough to compare areas of one city; not for distances or billing. */
+export function geometryArea(geometry: Geometry): number {
+  return geometry.type === 'Polygon' ? polygonArea(geometry.coordinates) : geometry.coordinates.reduce((total, poly) => total + polygonArea(poly), 0);
 }

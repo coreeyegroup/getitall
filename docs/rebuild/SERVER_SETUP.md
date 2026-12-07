@@ -80,8 +80,7 @@ bash ./getitall platform admin bootstrap-owner "Your Full Name" 9876543210
 Then log in through the API (the console screens arrive in the next release):
 
 ```bash
-curl -s -X POST http://127.0.0.1:18990/api/v1/auth/otp/request -H 'content-type: application/json' -d '{"phone":"9876543210"}'
-sudo journalctl -u getitall-api --since '-2 min' | grep 'login code'     # until an SMS provider is connected
+bash ./getitall platform admin login-code 9876543210     # until an SMS provider is connected (section 4b)
 curl -s -X POST http://127.0.0.1:18990/api/v1/auth/otp/verify -H 'content-type: application/json' -d '{"phone":"9876543210","code":"123456"}'
 ```
 
@@ -100,8 +99,8 @@ second administrator with `admin grant` once; afterwards grants go through the a
 
 ## 4b. Text messages (login codes)
 
-Until a provider is connected, `MESSAGING_PROVIDER=log` writes login codes to the service journal, readable only
-by server administrators. To send real SMS or WhatsApp, run a small relay (or an automation tool) that receives a
+Until a provider is connected, `MESSAGING_PROVIDER=log` delivers nothing and logs only "not delivered" with a masked
+number (codes never reach a log); staff get codes on the server with `bash ./getitall platform admin login-code PHONE`. To send real SMS or WhatsApp, run a small relay (or an automation tool) that receives a
 signed JSON request and calls your provider (MSG91, Gupshup, Twilio, Meta), then set in `platform.env`:
 
 ```
@@ -125,7 +124,7 @@ Direct provider adapters can be added later behind the same contract.
 | `DATABASE_REQUIRED` | `auto` | `true` from Phase 1; `auto` means required once `DATABASE_URL` is set |
 | `WORKER_INTERVAL_MS` | `30000` | Worker heartbeat interval |
 | `GETITALL_SECRET_KEY` | created by the 0.19.0 deploy | 32 random bytes (base64) that encrypt authenticator secrets; back it up with the database |
-| `MESSAGING_PROVIDER` | `log` | `log` (journal only) or `webhook` (section 4b) |
+| `MESSAGING_PROVIDER` | `log` | `log` (no delivery; use `admin login-code`) or `webhook` (section 4b) |
 | `MESSAGING_WEBHOOK_URL`, `MESSAGING_WEBHOOK_SECRET` | unset | For `webhook` |
 
 Change a setting, then `sudo systemctl restart getitall-api getitall-worker` (or run the update).

@@ -147,6 +147,20 @@ test('Phase 1 gate: owner, places, people, roles, approvals, settings, scopes, a
   assert.equal((await call(meenaToken, 'GET', '/identity/roles')).status, 403);
   const masked = (await ok(call(meenaToken, 'GET', '/identity/people'))).data;
   assert.ok(masked.every((p: Json) => p.phone.includes('******')), 'scoped readers see masked phone numbers');
+  const kiran = await ok(call(owner, 'POST', '/identity/people', { name: 'Kiran Area', phone: '9000000005', email: 'kiran@example.com' }), 201);
+  const kiranGrant = await ok(call(owner, 'POST', '/identity/assignments', { personId: kiran.id, roleCode: 'area_manager', scopeNodeId: kor.id }), 201);
+  await ok(call(ravi, 'POST', `/approvals/${kiranGrant.approvalId}/approve`, {}));
+  const kiranSeen = await ok(call(meenaToken, 'GET', `/identity/people/${kiran.id}`));
+  assert.deepEqual([kiranSeen.phone, kiranSeen.email], ['+91******005', '***'], 'detail view is masked for scoped readers too');
+  assert.equal((await ok(call(meenaToken, 'GET', `/identity/people/${meena.id}`))).phone, '+919000000004', 'own record in full');
+  assert.equal((await ok(call(owner, 'GET', `/identity/people/${kiran.id}`))).phone, '+919000000005');
+  assert.equal((await call(meenaToken, 'GET', `/identity/people/${asha.id}`)).status, 404, 'people outside the scope stay invisible');
+
+  // Overlapping polygons: the smallest area wins, whatever the length of its coordinates.
+  const inner = { type: 'Polygon', coordinates: [[[77.611111, 12.931111], [77.619999, 12.931111], [77.619999, 12.939999], [77.611111, 12.939999], [77.611111, 12.931111]]] };
+  await ok(call(owner, 'POST', '/geography/nodes', { level: 'area', parentId: blr.id, code: 'KOR-INNER', name: 'Koramangala inner', polygon: inner }), 201);
+  assert.equal((await ok(call(owner, 'GET', '/geography/resolve?lat=12.935&lng=77.615'))).area.code, 'KOR-INNER');
+  assert.equal((await ok(call(owner, 'GET', '/geography/resolve?lat=12.945&lng=77.635'))).area.code, 'KORAMANGALA');
 
   // ── settings: scopes, inheritance, schedule, validation, maker-checker for risky ones ──
   await ok(call(meenaToken, 'POST', '/settings/changes', { key: 'delivery.same_day_cutoff', scopeNodeId: blr.id, value: '13:00' }), 201);
@@ -170,6 +184,12 @@ test('Phase 1 gate: owner, places, people, roles, approvals, settings, scopes, a
   assert.equal((await at(kor.id, 'cart.unified_multi_seller')).value, false);
   await ok(call(meenaToken, 'POST', '/settings/changes', { key: 'delivery.same_day_cutoff', scopeNodeId: blr.id, reset: true }), 201);
   assert.equal((await at(kor.id, 'delivery.same_day_cutoff')).value, '14:00', 'reset falls back to the default');
+  // A scheduled reset survives a later change made today (timeline rows are never edited).
+  await ok(call(owner, 'POST', '/settings/changes', { key: 'delivery.quick_promise_minutes', scopeNodeId: kor.id, value: 20 }), 201);
+  await ok(call(owner, 'POST', '/settings/changes', { key: 'delivery.quick_promise_minutes', scopeNodeId: kor.id, reset: true, validFrom: future }), 201);
+  await ok(call(owner, 'POST', '/settings/changes', { key: 'delivery.quick_promise_minutes', scopeNodeId: kor.id, value: 25 }), 201);
+  const promise = await at(kor.id, 'delivery.quick_promise_minutes');
+  assert.deepEqual([promise.value, promise.scheduled.map((x: Json) => x.kind)], [25, ['reset']]);
   const history = await ok(call(owner, 'GET', `/settings/history/delivery.same_day_cutoff?scopeNodeId=${blr.id}`));
   assert.equal(history.data[0].changedBy, 'Meena City');
 
@@ -209,4 +229,27 @@ test('login codes: wrong guesses lock the code; request limits; no account enume
   assert.deepEqual([me.staff, me.assignments.length], [false, 0], 'self sign-up creates a customer without staff access');
   assert.equal((await call(customer, 'GET', '/geography/nodes')).body.data.length, 0);
   assert.equal((await call(customer, 'GET', '/audit')).status, 403);
+});
+
+test('wrong authenticator codes lock the second factor for every session and log the person out', { skip, timeout: 60_000 }, async () => {
+  const phone = '+919333333333';
+  const pool = createPool(databaseUrl!, 'test-lock');
+  await pool.query(`insert into identity.persons (id, name, phone) values ('01a24e74-0000-7000-8000-00000000abcd', 'Lock Test', $1)`, [phone]);
+  await pool.end();
+  admin('grant', phone, 'internal_auditor');
+  const start = async () => {
+    await ok(call(null, 'POST', '/auth/otp/request', { phone }), 202);
+    return (await ok(call(null, 'POST', '/auth/otp/verify', { phone, code: memoryOutbox.filter((m) => m.to === phone).at(-1)!.params.code }))).token as string;
+  };
+  const first = await start();
+  const secret = (await ok(call(first, 'POST', '/auth/mfa/enrol'))).secret as string;
+  await ok(call(first, 'POST', '/auth/mfa/verify', { code: codeAt(secret, currentStep()) }));
+  const second = await start();
+  const wrong = codeAt(secret, currentStep() + 5);
+  for (let i = 0; i < 4; i++) assert.equal((await call(second, 'POST', '/auth/mfa/verify', { code: wrong })).status, 401);
+  assert.equal((await call(second, 'POST', '/auth/mfa/verify', { code: wrong })).status, 429);
+  assert.equal((await call(first, 'GET', '/auth/me')).status, 401, 'every session ended');
+  const third = await start();
+  assert.equal((await call(third, 'POST', '/auth/mfa/verify', { code: codeAt(secret, currentStep() + 1) })).status, 429, 'locked even with a right code');
+  assert.match(admin('login-code', phone), /Login code \d{6}/);
 });

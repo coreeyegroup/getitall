@@ -17,12 +17,18 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
     holds the permission in that place; nobody can grant beyond their own access.
   - **Geography.** Country > state > city > area > centre with statuses, GST state codes, pincodes (one open area
     each), GeoJSON polygons, centre types and served areas; address-to-area resolution.
-  - **Settings engine.** 20 settings and feature switches (D-1, D-3, D-4, D-5 defaults), scopes with inheritance,
+  - **Settings engine.** 22 settings and feature switches (D-1, D-3, D-4, D-5 defaults), scopes with inheritance,
     scheduled changes, reset, history.
   - **Audit log** append-only by database trigger; **messaging adapter** (`log`, signed `webhook`); **global
-    search**; **server admin commands** `bash ./getitall platform admin bootstrap-owner | grant | staff | reset-mfa`.
+    search**; **server admin commands** `bash ./getitall platform admin bootstrap-owner | grant | staff | reset-mfa |
+    login-code`.
+  - Review fixes (Codex on PR 12): codes and full numbers never logged (codes come from `admin login-code` until an
+    SMS provider is connected); wrong authenticator codes lock the factor across sessions and log the person out
+    (settings `identity.mfa.max_failures`, `identity.mfa.lock_minutes`); person detail masked like the list for
+    scoped readers; settings stored as an append-only timeline so a scheduled reset survives later changes;
+    overlapping polygons resolved by real area.
   - Migration `002_platform_core.sql` (module schemas audit, geography, identity, approvals, settings, notifications).
-- Verified: 29 tests with PostgreSQL 16 locally (PostgreSQL 18 in CI), including the Phase 1 gate end to end over
+- Verified: 31 tests with PostgreSQL 16 locally (PostgreSQL 18 in CI), including the Phase 1 gate end to end over
   HTTP (owner bootstrap, places, people, roles, approvals, scoped city manager, settings inheritance and schedule,
   audit, disable), login-code limits, RFC 6238 vectors, permission matrix; lint, types, smoke test, both release checks.
 - Not verified: the deploy on core-node with PostgreSQL 18 (owner runs it); real SMS delivery (no provider yet).

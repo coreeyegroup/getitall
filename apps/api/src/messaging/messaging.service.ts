@@ -3,11 +3,11 @@
  *
  * Why it exists: business modules must never call a provider SDK directly (AGENTS.md); providers (MSG91, Gupshup,
  *   Twilio, Meta WhatsApp) change, so they plug in behind one contract.
- * Purpose: `log` writes the message to the service journal (until a provider is connected; one-time codes can then be
- *   read with journalctl by the server administrator); `webhook` posts a signed JSON request to a relay that calls the
- *   provider; `memory` keeps messages for tests. Every attempt is recorded (masked) in notifications.messages.
- * Must never: store full phone numbers or message text with codes in the database, or log codes when the provider is
- *   a real one.
+ * Purpose: `log` delivers nothing and records only the template and masked recipient (until a provider is connected,
+ *   the server owner issues login codes with `bash ./getitall platform admin login-code`); `webhook` posts a signed
+ *   JSON request to a relay that calls the provider; `memory` keeps messages for tests. Every attempt is recorded
+ *   (masked) in notifications.messages.
+ * Must never: write message text, codes or full phone numbers to logs or the database.
  * Dependencies: @getitall/env, core/db, node:crypto. Consumers: identity auth (login codes), later every module.
  */
 import { Inject, Injectable, Logger } from '@nestjs/common';
@@ -42,7 +42,7 @@ export class MessagingService {
     let error: string | null = null;
     try {
       if (provider === 'memory') memoryOutbox.push(message);
-      else if (provider === 'log') this.logger.warn(`[log adapter; connect a provider before launch] ${message.channel} to ${message.to}: ${message.text}`);
+      else if (provider === 'log') this.logger.warn(`No messaging provider connected: ${message.template} for ${maskPhone(message.to)} was not delivered.`);
       else reference = await this.webhook(message);
     } catch (failure) {
       status = 'failed';

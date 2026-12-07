@@ -152,6 +152,8 @@ create table identity.totp_factors (
   secret_encrypted text not null,      -- AES-256-GCM with GETITALL_SECRET_KEY
   confirmed_at timestamptz,
   last_used_step bigint,               -- refuses reuse of the same code
+  failed_attempts integer not null default 0,
+  locked_until timestamptz,            -- wrong codes lock the factor for every session of this person
   created_at timestamptz not null default now()
 );
 
@@ -174,23 +176,25 @@ create table approvals.requests (
 );
 create index requests_pending on approvals.requests (created_at) where status = 'pending';
 
--- ── settings: values per scope, versioned and scheduled; definitions live in code ───────────────────────────────
+-- ── settings: values per scope as an append-only timeline; definitions live in code ─────────────────────────────
+-- At any time, a scope's value is its latest row with valid_from <= that time; a 'reset' row means "no override here,
+-- inherit". Scheduled rows (valid_from in the future) therefore never cut each other short.
 create schema settings;
 create table settings.values (
   id uuid primary key,
   key text not null,
   scope_node_id uuid,                  -- null = platform default override
-  value jsonb not null,
+  kind text not null check (kind in ('set', 'reset')),
+  value jsonb not null,                -- JSON null for a reset
   valid_from timestamptz not null default now(),
-  valid_to timestamptz,
-  status text not null check (status in ('active', 'retired')),
+  status text not null default 'active' check (status in ('active', 'withdrawn')),
   note text,
   created_at timestamptz not null default now(),
   created_by uuid,
   approved_by uuid,
   approval_id uuid
 );
-create index values_lookup on settings.values (key, scope_node_id, valid_from desc) where status = 'active';
+create index values_lookup on settings.values (key, scope_node_id, valid_from desc, created_at desc) where status = 'active';
 
 -- ── notifications: every message handed to a messaging adapter ─────────────────────────────────────────────────
 create schema notifications;
