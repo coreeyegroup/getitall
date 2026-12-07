@@ -171,7 +171,8 @@ try {
   await dialog.getByLabel('Why (kept in the history)').fill('browser test');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await owner.getByText('One-time code lifetime: changed.').waitFor();
-  check((await row('One-time code lifetime').textContent()).includes('420 seconds'), 'the new value should show');
+  // The notice shows at once; the table reloads just after, so wait for the new value rather than reading it once.
+  await row('One-time code lifetime').getByText('420 seconds').waitFor({ timeout: 10_000 });
   await row('Wrong code attempts').getByRole('button', { name: 'Change' }).click();
   dialog = owner.locator('dialog[open]');
   await dialog.getByLabel('New value').fill('4');
