@@ -14,6 +14,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool, type PoolClient } from 'pg';
+import { parse as parseConnectionString } from 'pg-connection-string';
 
 export const MIGRATION_PATTERN = /^(\d{3})_[a-z0-9_]+\.sql$/;
 /** Arbitrary constant: one migration run at a time across every server sharing the database. */
@@ -129,6 +130,32 @@ export async function transaction<T>(pool: Pool, fn: (client: PoolClient) => Pro
 }
 
 /** Module schemas created by the migrations; used by tests to start from an empty database. Never call in production. */
+/**
+ * The libpq environment (PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE, PGSSLMODE …) for a DATABASE_URL, parsed
+ * exactly as the application's driver parses it. PostgreSQL's own tools (pg_dump, pg_restore, psql) stop at the
+ * first "@" of a password that is not percent-encoded, while the driver accepts it; handing them the parts instead of
+ * the URL makes both agree.
+ */
+export function libpqEnv(databaseUrl: string): Record<string, string> {
+  const parsed = parseConnectionString(databaseUrl) as Record<string, unknown>;
+  const map: Record<string, string> = {
+    host: 'PGHOST', port: 'PGPORT', user: 'PGUSER', password: 'PGPASSWORD', database: 'PGDATABASE',
+    sslmode: 'PGSSLMODE', sslrootcert: 'PGSSLROOTCERT', sslcert: 'PGSSLCERT', sslkey: 'PGSSLKEY',
+    application_name: 'PGAPPNAME', options: 'PGOPTIONS', connect_timeout: 'PGCONNECT_TIMEOUT',
+  };
+  const out: Record<string, string> = {};
+  for (const [key, name] of Object.entries(map)) {
+    const value = parsed[key];
+    if (typeof value === 'string' && value !== '') out[name] = value;
+  }
+  return out;
+}
+
+/** `export NAME='value'` lines that a POSIX shell can eval without any value being interpreted. */
+export function shellExports(vars: Record<string, string>): string {
+  return Object.entries(vars).map(([name, value]) => `export ${name}='${value.replace(/'/g, `'\\''`)}'`).join('\n');
+}
+
 export const MODULE_SCHEMAS = ['audit', 'geography', 'identity', 'approvals', 'settings', 'notifications'] as const;
 
 export async function resetTestDatabase(pool: Pool): Promise<void> {

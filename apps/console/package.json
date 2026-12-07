@@ -1,6 +1,6 @@
 {
   "name": "@getitall/console",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "private": true,
   "description": "Core Eye console: static Next.js export served by the API at /console.",
   "scripts": {

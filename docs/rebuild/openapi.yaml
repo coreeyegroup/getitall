@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: GETITALL platform API
-  version: 0.20.0
+  version: 0.20.1
   description: >
     Contract for the GETITALL platform API. Conventions are in docs/rebuild/API_CONTRACT.md. Business endpoints live
     under /api/v1 and are added module by module from Build Phase 1.

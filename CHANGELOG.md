@@ -4,6 +4,23 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.20.1] · 2026-12-07 · Agent: Claude
+- Fix: the pre-migration backup failed on core-node with `could not translate host name "…@127.0.0.1"` after the
+  database password was changed to one containing "@". The application accepted the URL, but pg_dump reads the
+  password only up to the first "@". The deploy now passes the connection to pg_dump as PG* variables parsed exactly
+  as the application parses `DATABASE_URL` (`bin/db libpq-env`), so any password works with or without
+  percent-encoding; the values never reach the terminal. The restore drill uses the local socket (no password).
+- New: `bash ./getitall platform domain console.getitall.in` publishes the console and API over HTTPS through the
+  server's Caddy, beside the 0.16 sites (DEC-31, MW-13). It refuses a host name another Caddy site already serves,
+  validates the whole configuration before switching, keeps a backup, restores it if Caddy rejects the reload, and
+  checks `/health` over HTTPS. `platform domain remove HOST` undoes it. DNS steps: `SERVER_SETUP.md` section 7.
+- Verified: new test for `libpq-env` ("@", percent-encoding, `sslmode`, shell quoting of hostile values, the CLI
+  output); `domain.sh` against a sandbox `/etc/caddy` with the 0.16 storefront and admin sites (refuses
+  `getitall.in` and `admin.getitall.in`; adds, re-adds and removes `console.getitall.in`; restores everything when
+  validation or the reload fails), using stand-ins for `caddy` and `systemctl`; full suite, lint, types, smoke,
+  browser test, both release checks.
+- Not verified: real Caddy and Let's Encrypt on core-node, and the Cloudflare DNS record (owner steps).
+
 ## [0.20.0] · 2026-12-07 · Agent: Claude
 - Build Phase 1 complete in code: the Core Eye console (`apps/console`, Next.js 16, React 19) served by the API at
   `/console` (DEC-30, MW-12). The exit gate now passes by clicking. Status: `docs/rebuild/PHASE1.md`.

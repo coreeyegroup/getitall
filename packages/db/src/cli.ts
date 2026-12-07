@@ -4,18 +4,20 @@
  * Why it exists: scripts/deploy.sh must apply migrations before the new release starts, and stop the deploy if they
  *   fail, without starting the API.
  * Purpose: `migrate` applies pending migrations and records the release; `status` lists applied and pending ones;
- *   `server-major` prints the server's PostgreSQL major version (the deploy picks the matching pg_dump with it).
+ *   `server-major` prints the server's PostgreSQL major version (the deploy picks the matching pg_dump with it);
+ *   `libpq-env` prints shell `export PG…=` lines for PostgreSQL's own tools (the deploy evals them for pg_dump, so a
+ *   password with "@" or other special characters works the same as in the application).
  *   With no DATABASE_URL it says so and exits 0, so the Phase 0 hello-world release deploys before a database exists.
- * Must never: print the database password or apply migrations outside the advisory lock in migrate().
+ * Must never: print the database password (except as `libpq-env` output that the deploy evals and never shows), or apply migrations outside the advisory lock in migrate().
  * Dependencies: @getitall/env, ./index. Consumers: scripts/deploy.sh, npm run migrate.
  */
 import { join } from 'node:path';
 import { loadEnv, loadRelease, redactUrl, releaseRoot } from '@getitall/env';
-import { createPool, migrate, readMigrations, recordRelease } from './index';
+import { createPool, libpqEnv, migrate, readMigrations, recordRelease, shellExports } from './index';
 
 async function main(command: string | undefined): Promise<number> {
-  if (command !== 'migrate' && command !== 'status' && command !== 'server-major') {
-    console.error('Usage: cli.js migrate|status|server-major');
+  if (command !== 'migrate' && command !== 'status' && command !== 'server-major' && command !== 'libpq-env') {
+    console.error('Usage: cli.js migrate|status|server-major|libpq-env');
     return 2;
   }
   const env = loadEnv();
@@ -23,6 +25,10 @@ async function main(command: string | undefined): Promise<number> {
   const dir = join(root, 'db', 'migrations');
   if (!env.databaseUrl) {
     console.log('No DATABASE_URL configured: nothing to migrate.');
+    return 0;
+  }
+  if (command === 'libpq-env') {
+    console.log(shellExports(libpqEnv(env.databaseUrl)));
     return 0;
   }
   const pool = createPool(env.databaseUrl, 'getitall-migrate');

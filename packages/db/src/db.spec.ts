@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createPool, migrate, readMigrations, resetTestDatabase, uuidv7 } from './index';
+import { createPool, libpqEnv, migrate, readMigrations, resetTestDatabase, shellExports, uuidv7 } from './index';
 
 const databaseUrl = process.env.GETITALL_TEST_DATABASE_URL;
 
@@ -63,4 +63,18 @@ test('server-major prints the PostgreSQL major version (the deploy picks pg_dump
   const { execFileSync } = await import('node:child_process');
   const out = execFileSync(process.execPath, [join(__dirname, 'cli.js'), 'server-major'], { env: { ...process.env, DATABASE_URL: databaseUrl }, encoding: 'utf8' });
   assert.match(out.trim(), /^1[4-9]$|^[2-9][0-9]$/);
+});
+
+test('libpq-env hands pg_dump the same connection the application uses, even with "@" in the password', async () => {
+  assert.deepEqual(libpqEnv('postgresql://getitall:abc@8888@127.0.0.1:5435/getitall'),
+    { PGHOST: '127.0.0.1', PGPORT: '5435', PGUSER: 'getitall', PGPASSWORD: 'abc@8888', PGDATABASE: 'getitall' });
+  assert.equal(libpqEnv('postgresql://u:p%40ss%2Fx@db.example:5432/app?sslmode=require').PGPASSWORD, 'p@ss/x');
+  assert.equal(libpqEnv('postgresql://u:p@db.example/app?sslmode=require').PGSSLMODE, 'require');
+  const { execFileSync } = await import('node:child_process');
+  const tricky = `it's $HOME \`x\` "q" @#!`;
+  const script = `${shellExports({ PGPASSWORD: tricky })}\nprintf %s "$PGPASSWORD"`;
+  assert.equal(execFileSync('bash', ['-c', script], { encoding: 'utf8' }), tricky, 'no value is interpreted by the shell');
+  const out = execFileSync(process.execPath, [join(__dirname, 'cli.js'), 'libpq-env'], { env: { ...process.env, DATABASE_URL: 'postgresql://getitall:abc@8888@127.0.0.1:5435/getitall' }, encoding: 'utf8' });
+  assert.match(out, /^export PGHOST='127\.0\.0\.1'$/m);
+  assert.match(out, /^export PGPASSWORD='abc@8888'$/m);
 });
