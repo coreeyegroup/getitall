@@ -339,6 +339,12 @@ test('user ID login: methods switch, passwords, lockout, admin-set passwords mus
     await ok(call(asha.token, 'POST', `/approvals/${factorReset.approvalId}/approve`, {}));
     const recovered = await ok(call(null, 'POST', '/auth/password/login', { loginId: 'ravi', password: 'temporary passphrase 3' }));
     assert.deepEqual([recovered.passwordChangeRequired, recovered.mfa.enrolled], [true, false]);
+    // The owner can switch that off (a risky setting): then one administrator resets at once.
+    await setting('identity.recovery.second_person_required', false);
+    const direct = await ok(call(session.token, 'PUT', `/identity/people/${raviId}/login`, { loginId: 'ravi', password: 'temporary passphrase 4' }));
+    assert.deepEqual([direct.approvalRequired, direct.loginId], [undefined, 'ravi']);
+    assert.equal((await call(recovered.token, 'GET', '/auth/me')).status, 401, 'the reset ended the session');
+    await setting('identity.recovery.second_person_required', true);
 
     // Wrong passwords lock the user ID for the lock time, even for the right password.
     await setting('identity.password.max_failures', 3);

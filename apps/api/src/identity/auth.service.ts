@@ -249,7 +249,7 @@ export class AuthService implements OnModuleInit {
         [personId],
       )).rows[0];
       if (!person) throw badRequest('No such person.');
-      if ((person.has_login || person.has_factor) && (await this.access.assignmentsOf(personId, client)).length) {
+      if ((person.has_login || person.has_factor) && (await this.recoveryNeedsSecondPerson(client, personId))) {
         const taken = (await client.query(`select 1 from identity.password_credentials where login_id = $1 and person_id <> $2`, [loginId, personId])).rows[0];
         if (taken) throw conflict(`The user ID ${loginId} is already taken.`, 'login_id_taken');
         return this.approvals.create(client, actor, meta, {
@@ -401,6 +401,12 @@ export class AuthService implements OnModuleInit {
   }
 
   /** Administrators reset a lost authenticator; the person enrols again at next login. */
+  /** Recovery of someone who holds a role waits for a second person, unless the owner switched that off (a risky setting). */
+  private async recoveryNeedsSecondPerson(client: PoolClient, personId: string) {
+    if (!(await this.settings.value<boolean>('identity.recovery.second_person_required', null, client))) return false;
+    return (await this.access.assignmentsOf(personId, client)).length > 0;
+  }
+
   /** Removes someone's authenticator. For a person who holds a role this waits for a second person (see adminSetCredentials). */
   async resetMfa(actor: Actor, meta: RequestMeta, personId: string) {
     if (!this.access.can(actor, 'identity:people:manage', { path: [] })) throw forbidden();
@@ -408,7 +414,7 @@ export class AuthService implements OnModuleInit {
     return this.db.tx(async (client) => {
       const person = (await client.query(`select name from identity.persons where id = $1`, [personId])).rows[0];
       if (!person) throw badRequest('No such person.');
-      if ((await this.access.assignmentsOf(personId, client)).length) {
+      if (await this.recoveryNeedsSecondPerson(client, personId)) {
         return this.approvals.create(client, actor, meta, {
           kind: 'identity.mfa.reset', summary: `Remove ${person.name}'s authenticator`,
           payload: { personId }, scopeNodeId: null, requiredPermission: 'identity:people:manage',

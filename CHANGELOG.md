@@ -15,7 +15,8 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
   - Console: user ID login page (mobile code link only when that method is on); "Change password" for everyone;
     People and access › Set user ID / Reset password gives a first password that must be replaced at first login
     (after the authenticator), ending the person's sessions. For someone who holds a role and has logged in before,
-    a password reset or authenticator reset waits for a second administrator (one administrator cannot take over another).
+    a password reset or authenticator reset waits for a second administrator (one administrator cannot take over another);
+    the risky setting `identity.recovery.second_person_required` (on by default) lets the owner switch that off.
     Every credential reset, including the server command, ends the person's existing sessions.
   - API: `GET /auth/methods`, `POST /auth/password/login`, `POST /auth/password/change`,
     `PUT /identity/people/{id}/login`; new error codes `login_method_disabled`, `password_change_required`.
