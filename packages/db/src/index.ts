@@ -10,7 +10,7 @@
  *   are additive so the previous release still runs on the new schema (AGENTS.md section 4).
  * Dependencies: pg, node:crypto, node:fs. Consumers: apps/api (health), apps/worker, cli.ts, scripts/deploy.sh.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Pool, type PoolClient } from 'pg';
@@ -100,4 +100,39 @@ export async function migrate(pool: Pool, dir: string, log: (line: string) => vo
 /** Notes which release ran against the database (table from migration 001), for audits and rollback decisions. */
 export async function recordRelease(pool: Pool, release: { version: string; revision: string }, environment: string): Promise<void> {
   await pool.query('insert into platform_release_log (version, revision, environment) values ($1, $2, $3)', [release.version, release.revision, environment]);
+}
+
+/** UUID version 7 (RFC 9562): 48-bit Unix time in milliseconds, then random bits; sorts by creation time. */
+export function uuidv7(now: number = Date.now()): string {
+  const bytes = randomBytes(16);
+  bytes.writeUIntBE(now, 0, 6);
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Runs fn inside one transaction; commits on success, rolls back on any error. */
+export async function transaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    const result = await fn(client);
+    await client.query('commit');
+    return result;
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Module schemas created by the migrations; used by tests to start from an empty database. Never call in production. */
+export const MODULE_SCHEMAS = ['audit', 'geography', 'identity', 'approvals', 'settings', 'notifications'] as const;
+
+export async function resetTestDatabase(pool: Pool): Promise<void> {
+  const { rows } = await pool.query<{ db: string }>('select current_database() as db');
+  if (!/test/.test(rows[0].db)) throw new Error(`refusing to reset database ${rows[0].db}: its name must contain "test"`);
+  await pool.query(`drop schema if exists ${MODULE_SCHEMAS.join(', ')} cascade; drop schema public cascade; create schema public`);
 }

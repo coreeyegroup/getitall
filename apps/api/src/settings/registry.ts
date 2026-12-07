@@ -1,0 +1,84 @@
+/**
+ * The settings registry: every setting and feature switch the platform knows, with its default, allowed values,
+ * owning department, the scopes where it may be overridden, and whether a change needs a second person.
+ *
+ * Why it exists: "admin can change anything, anytime" needs each changeable rule to be declared once with safe
+ *   limits, so the console can show it and the settings engine can refuse a bad value (blueprint, "configuration
+ *   engine"). Open business decisions D-1 to D-5 start here as settings with their agreed defaults.
+ * Purpose: definitions and value validation. Modules add their own settings here as they are built.
+ * Must never: declare a setting that switches off double-entry, audit, permission checks or maker-checker; those stay
+ *   in code (blueprint, "What deliberately stays in code").
+ * Dependencies: none. Consumers: settings.service, tests, console.
+ */
+export type ScopeLevel = 'platform' | 'country' | 'state' | 'city' | 'area' | 'centre';
+export const ALL_SCOPES: readonly ScopeLevel[] = ['platform', 'country', 'state', 'city', 'area', 'centre'];
+
+interface Base {
+  readonly key: string;
+  readonly label: string;
+  readonly description: string;
+  readonly ownerDepartment: string;
+  readonly scopes: readonly ScopeLevel[];
+  /** A change needs approval by a second person holding settings:change in scope. */
+  readonly risky: boolean;
+  readonly group: string;
+}
+export type SettingDefinition =
+  | (Base & { readonly type: 'boolean'; readonly default: boolean })
+  | (Base & { readonly type: 'integer'; readonly default: number; readonly min: number; readonly max: number; readonly unit?: string })
+  | (Base & { readonly type: 'enum'; readonly default: string; readonly options: readonly string[] })
+  | (Base & { readonly type: 'string'; readonly default: string; readonly maxLength: number; readonly pattern?: string });
+
+const PLATFORM_ONLY: readonly ScopeLevel[] = ['platform'];
+const PLACES: readonly ScopeLevel[] = ['platform', 'state', 'city', 'area'];
+
+export const SETTINGS: readonly SettingDefinition[] = [
+  // Group 1 · Access and login
+  { key: 'identity.otp.ttl_seconds', group: 'Access and login', label: 'One-time code lifetime', description: 'How long a login code stays valid.', ownerDepartment: 'infosec', scopes: PLATFORM_ONLY, risky: false, type: 'integer', default: 300, min: 60, max: 900, unit: 'seconds' },
+  { key: 'identity.otp.max_attempts', group: 'Access and login', label: 'Wrong code attempts', description: 'Wrong guesses allowed per code before it is locked.', ownerDepartment: 'infosec', scopes: PLATFORM_ONLY, risky: true, type: 'integer', default: 5, min: 1, max: 10 },
+  { key: 'identity.otp.max_requests_per_15_min', group: 'Access and login', label: 'Code requests per 15 minutes', description: 'Login codes one phone number may request in 15 minutes.', ownerDepartment: 'infosec', scopes: PLATFORM_ONLY, risky: true, type: 'integer', default: 5, min: 1, max: 20 },
+  { key: 'identity.session.customer_ttl_hours', group: 'Access and login', label: 'Customer and partner session length', description: 'Hours before a customer or partner must log in again.', ownerDepartment: 'infosec', scopes: PLATFORM_ONLY, risky: false, type: 'integer', default: 720, min: 1, max: 2160, unit: 'hours' },
+  { key: 'identity.session.staff_ttl_hours', group: 'Access and login', label: 'Staff session length', description: 'Hours before a Core Eye staff member must log in again.', ownerDepartment: 'infosec', scopes: PLATFORM_ONLY, risky: true, type: 'integer', default: 12, min: 1, max: 72, unit: 'hours' },
+  { key: 'identity.staff_mfa_required', group: 'Access and login', label: 'Staff second factor required', description: 'Staff must confirm an authenticator-app code after the phone code.', ownerDepartment: 'infosec', scopes: PLATFORM_ONLY, risky: true, type: 'boolean', default: true },
+  { key: 'identity.customer_signup_enabled', group: 'Access and login', label: 'Customer self sign-up', description: 'A new phone number may create a customer account by logging in.', ownerDepartment: 'platform_admin', scopes: PLATFORM_ONLY, risky: false, type: 'boolean', default: true },
+  // Group 2 · Geography and language
+  { key: 'geography.timezone', group: 'Geography and language', label: 'Time zone', description: 'Time zone for slots, cut-offs and reports (IANA name).', ownerDepartment: 'operations', scopes: ['platform', 'state', 'city'], risky: false, type: 'string', default: 'Asia/Kolkata', maxLength: 64, pattern: '^[A-Za-z_]+(/[A-Za-z_]+)*$' },
+  { key: 'locale.default_language', group: 'Geography and language', label: 'Default language', description: 'Language shown before a customer chooses one.', ownerDepartment: 'marketing', scopes: ALL_SCOPES, risky: false, type: 'enum', default: 'en', options: ['en', 'hi', 'kn', 'ta', 'te', 'ml', 'mr', 'bn', 'gu', 'pa', 'or'] },
+  // Group 4 · Business model (D-1) and partners (D-5)
+  { key: 'commerce.business_model', group: 'Business model', label: 'Business model', description: 'Marketplace (partners sell), inventory (Core Eye sells its own stock) or hybrid. Per place; per category from Phase 2.', ownerDepartment: 'leadership', scopes: PLACES, risky: true, type: 'enum', default: 'marketplace', options: ['marketplace', 'inventory', 'hybrid'] },
+  { key: 'partners.individual_providers_allowed', group: 'Partners', label: 'Individual professionals', description: 'Individual service professionals may join and take jobs.', ownerDepartment: 'partner_onboarding', scopes: PLACES, risky: false, type: 'boolean', default: true },
+  { key: 'partners.agencies_allowed', group: 'Partners', label: 'Service companies (agencies)', description: 'Service companies with their own staff may join and take jobs.', ownerDepartment: 'partner_onboarding', scopes: PLACES, risky: false, type: 'boolean', default: true },
+  // Group 10 · Cart (D-4)
+  { key: 'cart.unified_multi_seller', group: 'Cart and checkout', label: 'One cart for products and services from many sellers', description: 'Off: products and services check out separately, one seller per cart.', ownerDepartment: 'leadership', scopes: PLACES, risky: true, type: 'boolean', default: true },
+  // Group 12 · Delivery promises (D-3)
+  { key: 'delivery.scheduled_enabled', group: 'Delivery promises', label: 'Scheduled delivery', description: 'Customers may choose a delivery day and window.', ownerDepartment: 'operations', scopes: ALL_SCOPES, risky: false, type: 'boolean', default: true },
+  { key: 'delivery.same_day_enabled', group: 'Delivery promises', label: 'Same-day delivery', description: 'Orders before the cut-off arrive the same day.', ownerDepartment: 'operations', scopes: ALL_SCOPES, risky: false, type: 'boolean', default: true },
+  { key: 'delivery.same_day_cutoff', group: 'Delivery promises', label: 'Same-day cut-off', description: 'Local time (HH:MM) after which same-day becomes next-day.', ownerDepartment: 'operations', scopes: ALL_SCOPES, risky: false, type: 'string', default: '14:00', maxLength: 5, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' },
+  { key: 'delivery.quick_enabled', group: 'Delivery promises', label: 'Quick delivery (minutes)', description: 'Dark-store delivery within the promised minutes.', ownerDepartment: 'operations', scopes: ALL_SCOPES, risky: false, type: 'boolean', default: false },
+  { key: 'delivery.quick_promise_minutes', group: 'Delivery promises', label: 'Quick delivery promise', description: 'Minutes promised when quick delivery is on.', ownerDepartment: 'operations', scopes: ALL_SCOPES, risky: false, type: 'integer', default: 30, min: 10, max: 120, unit: 'minutes' },
+  // Feature switches
+  { key: 'feature.console_global_search', group: 'Feature switches', label: 'Console global search', description: 'Search box across places, people, roles and settings in the console.', ownerDepartment: 'engineering', scopes: PLATFORM_ONLY, risky: false, type: 'boolean', default: true },
+  { key: 'feature.customer_ordering', group: 'Feature switches', label: 'Customer ordering open', description: 'Customers may place orders and bookings (switched on per area at launch).', ownerDepartment: 'operations', scopes: PLACES, risky: true, type: 'boolean', default: false },
+];
+
+const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
+
+export function settingDefinition(key: string): SettingDefinition | undefined {
+  return BY_KEY.get(key);
+}
+
+/** Returns an error message when the value does not fit the definition. */
+export function valueProblem(def: SettingDefinition, value: unknown): string | undefined {
+  switch (def.type) {
+    case 'boolean':
+      return typeof value === 'boolean' ? undefined : 'must be true or false';
+    case 'integer':
+      if (typeof value !== 'number' || !Number.isSafeInteger(value)) return 'must be a whole number';
+      return value < def.min || value > def.max ? `must be from ${def.min} to ${def.max}` : undefined;
+    case 'enum':
+      return typeof value === 'string' && def.options.includes(value) ? undefined : `must be one of ${def.options.join(', ')}`;
+    case 'string':
+      if (typeof value !== 'string' || value.length > def.maxLength) return `must be text of at most ${def.maxLength} characters`;
+      return def.pattern && !new RegExp(def.pattern).test(value) ? 'has the wrong format' : undefined;
+  }
+}

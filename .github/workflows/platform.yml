@@ -37,9 +37,9 @@ jobs:
       - run: npm run test:e2e
       - name: Migrations apply to an empty database and again as a no-op
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/getitall_test
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/getitall_migrate_check
         run: |
-          psql "$DATABASE_URL" -c 'drop schema public cascade; create schema public'
+          psql postgresql://postgres:postgres@localhost:5432/postgres -c 'create database getitall_migrate_check'
           npm run --silent migrate
           npm run --silent migrate | grep -q '0 applied now'
       - run: bash -n getitall && bash -n scripts/deploy.sh && bash -n scripts/rollback.sh

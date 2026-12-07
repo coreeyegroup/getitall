@@ -46,7 +46,7 @@ bash ./getitall platform rollback 5f888ba    # or a specific built release (revi
 Rollback switches code only; the database stays as it is (migrations are additive, so the older release runs on
 it). To restore data, see section 6.
 
-## 4. Add the database (before Phase 1; optional for the Phase 0 hello world)
+## 4. Add the database (required from 0.19.0, Build Phase 1)
 
 ```bash
 # PostgreSQL 18 and PostGIS from the PostgreSQL project's own apt repository
@@ -54,19 +54,64 @@ sudo apt install -y postgresql-common
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 sudo apt install -y postgresql-18 postgresql-18-postgis-3 postgresql-client-18
 
-# Database and owner role (type a strong password when asked; keep it out of the repository and chat)
+# Database and owner role. Type a strong password when asked (letters and digits only keeps the URL simple);
+# keep it out of the repository and chat.
 sudo -u postgres createuser --pwprompt getitall
 sudo -u postgres createdb --owner getitall getitall
 
-# Tell the platform (replace PASSWORD), then redeploy: the deploy backs up, migrates and checks the database
+# Tell the platform: add these two lines (replace PASSWORD), then save
 sudo nano /etc/getitall-platform/platform.env
 #   DATABASE_URL=postgresql://getitall:PASSWORD@127.0.0.1:5432/getitall
 #   DATABASE_REQUIRED=true
+
+# Redeploy: backs up (nothing yet), applies the migrations, checks the database
 bash ./getitall platform update && bash ./getitall platform status
 ```
 
 `status` should then show `"checks":{"database":"ok"}`. With `DATABASE_REQUIRED=true` a release whose database is
 unreachable fails its health check and is rolled back.
+
+## 4a. First owner and logging in (once)
+
+```bash
+bash ./getitall platform admin bootstrap-owner "Your Full Name" 9876543210
+```
+
+Then log in through the API (the console screens arrive in the next release):
+
+```bash
+curl -s -X POST http://127.0.0.1:18990/api/v1/auth/otp/request -H 'content-type: application/json' -d '{"phone":"9876543210"}'
+sudo journalctl -u getitall-api --since '-2 min' | grep 'login code'     # until an SMS provider is connected
+curl -s -X POST http://127.0.0.1:18990/api/v1/auth/otp/verify -H 'content-type: application/json' -d '{"phone":"9876543210","code":"123456"}'
+```
+
+The answer holds a `token`. Staff then set up an authenticator app once (`POST /api/v1/auth/mfa/enrol` gives the
+`otpauth://` link to add in Google or Microsoft Authenticator; `POST /api/v1/auth/mfa/verify` with its 6-digit code)
+and confirm a code at every login. Other server-only commands:
+
+```bash
+bash ./getitall platform admin staff                               # who holds which role
+bash ./getitall platform admin grant 9876500000 platform_admin     # break-glass grant (audited); normally use approvals
+bash ./getitall platform admin reset-mfa 9876543210                # lost authenticator
+```
+
+A second person is needed for every grant, role-permission change and risky setting (maker-checker). Add your
+second administrator with `admin grant` once; afterwards grants go through the approval endpoints.
+
+## 4b. Text messages (login codes)
+
+Until a provider is connected, `MESSAGING_PROVIDER=log` writes login codes to the service journal, readable only
+by server administrators. To send real SMS or WhatsApp, run a small relay (or an automation tool) that receives a
+signed JSON request and calls your provider (MSG91, Gupshup, Twilio, Meta), then set in `platform.env`:
+
+```
+MESSAGING_PROVIDER=webhook
+MESSAGING_WEBHOOK_URL=https://relay.example.com/getitall/messages
+MESSAGING_WEBHOOK_SECRET=<at least 32 random characters>
+```
+
+Each request carries `x-getitall-timestamp` and `x-getitall-signature: sha256=HMAC(secret, timestamp + "." + body)`.
+Direct provider adapters can be added later behind the same contract.
 
 ## 5. Settings reference (`/etc/getitall-platform/platform.env`)
 
@@ -79,6 +124,9 @@ unreachable fails its health check and is rolled back.
 | `DATABASE_URL` | unset | `postgresql://user:password@host:5432/db` |
 | `DATABASE_REQUIRED` | `auto` | `true` from Phase 1; `auto` means required once `DATABASE_URL` is set |
 | `WORKER_INTERVAL_MS` | `30000` | Worker heartbeat interval |
+| `GETITALL_SECRET_KEY` | created by the 0.19.0 deploy | 32 random bytes (base64) that encrypt authenticator secrets; back it up with the database |
+| `MESSAGING_PROVIDER` | `log` | `log` (journal only) or `webhook` (section 4b) |
+| `MESSAGING_WEBHOOK_URL`, `MESSAGING_WEBHOOK_SECRET` | unset | For `webhook` |
 
 Change a setting, then `sudo systemctl restart getitall-api getitall-worker` (or run the update).
 

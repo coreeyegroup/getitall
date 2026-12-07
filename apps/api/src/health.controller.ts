@@ -14,6 +14,7 @@ import { ping } from '@getitall/db';
 import type { Pool } from 'pg';
 import type { Response } from 'express';
 import { DB_POOL, RELEASE, RUNTIME_ENV } from './tokens';
+import { Public } from './core/actor';
 
 type CheckState = 'ok' | 'error' | 'not_configured';
 
@@ -25,6 +26,7 @@ export class HealthController {
     @Inject(DB_POOL) private readonly pool: Pool | null,
   ) {}
 
+  @Public()
   @Get('health')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')

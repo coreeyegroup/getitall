@@ -4,6 +4,31 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.19.0] · 2026-12-07 · Agent: Claude
+- Build Phase 1, back end: the platform core runs on PostgreSQL (DEC-29, MW-11). Status per deliverable in
+  `docs/rebuild/PHASE1.md`; endpoints in `docs/rebuild/API_CONTRACT.md`. The 0.16 build is unchanged.
+  - **Login.** Phone one-time codes with limits from settings, sessions stored as hashes, staff second factor with
+    authenticator apps (secrets encrypted with `GETITALL_SECRET_KEY`, which the deploy now creates), customer
+    self sign-up switch.
+  - **Access.** Departments (22 seeded), roles with levels, permissions as data (`packages/permissions`), role
+    assignments scoped to a place (and organisation for partners); one access check in every service; lists
+    filtered and phone numbers masked by scope.
+  - **Maker-checker.** Role grants, role-permission changes and risky settings wait for a different person who
+    holds the permission in that place; nobody can grant beyond their own access.
+  - **Geography.** Country > state > city > area > centre with statuses, GST state codes, pincodes (one open area
+    each), GeoJSON polygons, centre types and served areas; address-to-area resolution.
+  - **Settings engine.** 20 settings and feature switches (D-1, D-3, D-4, D-5 defaults), scopes with inheritance,
+    scheduled changes, reset, history.
+  - **Audit log** append-only by database trigger; **messaging adapter** (`log`, signed `webhook`); **global
+    search**; **server admin commands** `bash ./getitall platform admin bootstrap-owner | grant | staff | reset-mfa`.
+  - Migration `002_platform_core.sql` (module schemas audit, geography, identity, approvals, settings, notifications).
+- Verified: 29 tests with PostgreSQL 16 locally (PostgreSQL 18 in CI), including the Phase 1 gate end to end over
+  HTTP (owner bootstrap, places, people, roles, approvals, scoped city manager, settings inheritance and schedule,
+  audit, disable), login-code limits, RFC 6238 vectors, permission matrix; lint, types, smoke test, both release checks.
+- Not verified: the deploy on core-node with PostgreSQL 18 (owner runs it); real SMS delivery (no provider yet).
+- Next: console screens (0.20.0), then Phase 2 (catalogue and partners). Owner: install PostgreSQL, bootstrap the
+  owner, add a second administrator, choose an SMS provider.
+
 ## [0.18.0] · 2026-12-07 · Agent: Claude
 - Build Phase 0, engineering half: the new platform's foundation runs next to the 0.16 build (DEC-28, MW-10). Nothing
   a customer, partner or operator sees changes; the 0.16 build keeps serving on port 18981.

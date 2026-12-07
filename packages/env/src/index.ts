@@ -24,6 +24,12 @@ export interface RuntimeEnv {
   readonly databaseRequired: boolean;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
   readonly workerIntervalMs: number;
+  /** 32-byte key (GETITALL_SECRET_KEY, base64) for encrypting second-factor secrets and peppering one-time codes. */
+  readonly secretKey?: Buffer;
+  /** Messaging adapter for SMS and WhatsApp: log (journal only, until a provider is connected), webhook, memory (tests). */
+  readonly messagingProvider: 'log' | 'webhook' | 'memory';
+  readonly messagingWebhookUrl?: string;
+  readonly messagingWebhookSecret?: string;
 }
 
 export interface ReleaseInfo {
@@ -70,8 +76,27 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): RuntimeEnv {
   const logLevel = (source.LOG_LEVEL ?? 'info') as RuntimeEnv['logLevel'];
   if (!['debug', 'info', 'warn', 'error'].includes(logLevel)) problems.push('LOG_LEVEL must be debug, info, warn or error');
 
+  let secretKey: Buffer | undefined;
+  if (source.GETITALL_SECRET_KEY) {
+    secretKey = Buffer.from(source.GETITALL_SECRET_KEY, 'base64');
+    if (secretKey.length !== 32) problems.push('GETITALL_SECRET_KEY must be 32 bytes in base64 (openssl rand -base64 32)');
+  }
+
+  const messagingProvider = (source.MESSAGING_PROVIDER || 'log') as RuntimeEnv['messagingProvider'];
+  if (!['log', 'webhook', 'memory'].includes(messagingProvider)) problems.push('MESSAGING_PROVIDER must be log or webhook');
+  if (messagingProvider === 'memory' && environment !== 'test') problems.push('MESSAGING_PROVIDER=memory is for tests only');
+  const messagingWebhookUrl = source.MESSAGING_WEBHOOK_URL || undefined;
+  const messagingWebhookSecret = source.MESSAGING_WEBHOOK_SECRET || undefined;
+  if (messagingProvider === 'webhook') {
+    if (!messagingWebhookUrl || !/^https:\/\//.test(messagingWebhookUrl)) problems.push('MESSAGING_WEBHOOK_URL must be an https:// address');
+    if (!messagingWebhookSecret || messagingWebhookSecret.length < 32) problems.push('MESSAGING_WEBHOOK_SECRET must be at least 32 characters');
+  }
+
   if (problems.length) throw new EnvError(problems);
-  return Object.freeze({ environment, host, port, databaseUrl, databaseRequired, logLevel, workerIntervalMs });
+  return Object.freeze({
+    environment, host, port, databaseUrl, databaseRequired, logLevel, workerIntervalMs, secretKey,
+    messagingProvider, messagingWebhookUrl, messagingWebhookSecret,
+  });
 }
 
 /** The release root: GETITALL_RELEASE_DIR on a server, otherwise the nearest folder above `from` holding VERSION. */

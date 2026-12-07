@@ -1,0 +1,112 @@
+/**
+ * Server administration command line (`bash ./getitall platform admin ...`): break-glass actions for the server owner.
+ *
+ * Why it exists: the very first owner cannot be approved by a second person who does not exist yet, and an owner who
+ *   loses their phone or authenticator must not be locked out for good. Shell access to the server is the trust
+ *   anchor for these few actions; every one is audited as "system:cli" and marked break-glass.
+ * Purpose: bootstrap-owner (only while no active owner exists), grant (role to a person, optional scope), staff
+ *   (list people holding roles), reset-mfa.
+ * Must never: run over HTTP, print one-time codes or tokens, or bootstrap a second owner silently.
+ * Dependencies: app.module services, @getitall/env. Consumers: release bin/admin wrapper (scripts/deploy.sh).
+ */
+import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
+import { loadEnv, loadRelease } from '@getitall/env';
+import { AppModule } from './app.module';
+import { DbService } from './core/db.service';
+import { normalisePhone } from './core/validate';
+import { AuditService } from './audit/audit.service';
+import { IdentityService } from './identity/identity.service';
+
+const USAGE = `Usage:
+  admin bootstrap-owner "Full Name" PHONE     first owner (only while there is none)
+  admin grant PHONE ROLE_CODE [NODE_ID]       give a role (break-glass; normally use the console with approval)
+  admin staff                                  list people holding roles
+  admin reset-mfa PHONE                        remove a lost authenticator (the person enrols again)`;
+
+const meta = { requestId: `cli-${process.pid}` };
+const actor = { system: 'system:cli' };
+
+async function main(args: string[]): Promise<number> {
+  const [command, ...rest] = args;
+  if (!command || command === 'help' || command === '--help') { console.log(USAGE); return command ? 0 : 2; }
+  const app = await NestFactory.createApplicationContext(AppModule.forRoot(loadEnv(), loadRelease()), { logger: ['error'] });
+  try {
+    const db = app.get(DbService);
+    const identity = app.get(IdentityService);
+    const audit = app.get(AuditService);
+    const phoneOf = (raw: string | undefined) => {
+      const phone = raw ? normalisePhone(raw) : undefined;
+      if (!phone) throw new Error('Give a mobile number such as 9876543210 or +919876543210.');
+      return phone;
+    };
+
+    if (command === 'bootstrap-owner') {
+      const [name, rawPhone] = rest;
+      if (!name || rest.length !== 2) throw new Error(USAGE);
+      const phone = phoneOf(rawPhone);
+      return db.tx(async (client) => {
+        await client.query(`lock table identity.role_assignments in share row exclusive mode`);
+        const owners = (await client.query(
+          `select count(*)::int as n from identity.role_assignments a join identity.roles r on r.id = a.role_id where r.code = 'owner' and a.status = 'active'`,
+        )).rows[0].n;
+        if (owners > 0) throw new Error('An owner already exists. Use the console (with approval) or "admin grant" for further people.');
+        let person = (await client.query(`select id from identity.persons where phone = $1`, [phone])).rows[0];
+        if (!person) person = await identity.createPerson(actor, meta, { name, phone }, client);
+        const role = (await client.query(`select id from identity.roles where code = 'owner'`)).rows[0];
+        await identity.insertAssignment(client, actor, meta, { personId: person.id, roleId: role.id, scopeNodeId: null, breakGlass: true });
+        console.log(`Owner ${name} (${phone}) created. Log in with this phone number; set up an authenticator app at first login.`);
+        return 0;
+      });
+    }
+
+    if (command === 'grant') {
+      const [rawPhone, roleCode, nodeId] = rest;
+      if (!roleCode || rest.length > 3) throw new Error(USAGE);
+      const phone = phoneOf(rawPhone);
+      return db.tx(async (client) => {
+        const person = (await client.query(`select id, name from identity.persons where phone = $1`, [phone])).rows[0];
+        if (!person) throw new Error('No person with that phone number. Add them in the console first.');
+        const role = (await client.query(`select id from identity.roles where code = $1 and status = 'active'`, [roleCode])).rows[0];
+        if (!role) throw new Error(`No active role ${roleCode}.`);
+        if (nodeId && !(await client.query(`select 1 from geography.nodes where id = $1`, [nodeId])).rows.length) throw new Error('No geography node with that ID.');
+        await identity.insertAssignment(client, actor, meta, { personId: person.id, roleId: role.id, scopeNodeId: nodeId ?? null, breakGlass: true });
+        console.log(`${person.name} now holds ${roleCode}${nodeId ? ` in ${nodeId}` : ' platform-wide'} (recorded as break-glass in the audit log).`);
+        return 0;
+      });
+    }
+
+    if (command === 'staff') {
+      const { rows } = await db.pool.query(
+        `select p.name, p.phone, p.status, r.code as role, coalesce(n.name, 'platform') as scope
+           from identity.role_assignments a join identity.persons p on p.id = a.person_id join identity.roles r on r.id = a.role_id
+           left join geography.nodes n on n.id = a.scope_node_id where a.status = 'active' order by p.name, r.code`,
+      );
+      for (const row of rows) console.log(`${row.name}\t${row.phone}\t${row.status}\t${row.role}\t${row.scope}`);
+      if (!rows.length) console.log('Nobody holds a role yet. Run: admin bootstrap-owner "Full Name" PHONE');
+      return 0;
+    }
+
+    if (command === 'reset-mfa') {
+      const phone = phoneOf(rest[0]);
+      return db.tx(async (client) => {
+        const person = (await client.query(`select id, name from identity.persons where phone = $1`, [phone])).rows[0];
+        if (!person) throw new Error('No person with that phone number.');
+        await client.query(`delete from identity.totp_factors where person_id = $1`, [person.id]);
+        await client.query(`update identity.sessions set revoked_at = now() where person_id = $1 and revoked_at is null`, [person.id]);
+        await audit.write(client, actor, meta, { action: 'identity.mfa.reset', subjectType: 'identity.person', subjectId: person.id, detail: { breakGlass: true } });
+        console.log(`Authenticator removed for ${person.name}; they set it up again at next login.`);
+        return 0;
+      });
+    }
+
+    throw new Error(USAGE);
+  } finally {
+    await app.close();
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (error: Error) => { console.error(error.message); process.exit(1); },
+);

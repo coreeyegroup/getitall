@@ -1,0 +1,101 @@
+/**
+ * @getitall/permissions · The permission catalogue and the one access check every API call uses.
+ *
+ * Why it exists: login access is built from department role (what), geography scope (where), level (how much) and,
+ *   for partners, organisation (whose). One pure function decides, so the API, worker and console agree and the rule
+ *   can be tested exhaustively without a database.
+ * Purpose: list every permission modules declare; decide whether a caller's role assignments allow an action on a
+ *   target in a geography scope; refuse write permissions on viewer roles.
+ * Must never: grant access by default, treat a missing scope as "everywhere" for a scoped target, or read the
+ *   database (callers load assignments and the target's geography path).
+ * Dependencies: none. Consumers: apps/api access guard and services, tests.
+ */
+
+export interface PermissionDefinition {
+  readonly key: string;
+  readonly description: string;
+  /** Read-only permissions may be held by viewer roles; write permissions may not. */
+  readonly readOnly: boolean;
+  /** True when the target is a geography-scoped record; false for platform-wide data (departments, roles). */
+  readonly scoped: boolean;
+}
+
+const define = (key: string, description: string, readOnly: boolean, scoped: boolean): PermissionDefinition => ({ key, description, readOnly, scoped });
+
+export const PERMISSIONS: readonly PermissionDefinition[] = [
+  define('geography:read', 'See states, cities, areas and centres in scope', true, true),
+  define('geography:manage', 'Create and change geography nodes, area pincodes and polygons, statuses', false, true),
+  define('identity:people:read', 'See people and their role assignments in scope', true, true),
+  define('identity:people:manage', 'Add people, change their details, disable them, reset a lost authenticator', false, false),
+  define('identity:roles:read', 'See departments, roles and their permissions', true, false),
+  define('identity:roles:manage', 'Create and change departments and roles; permission changes need approval', false, false),
+  define('identity:assignments:manage', 'Request and revoke role assignments in scope (grants need approval)', false, true),
+  define('settings:read', 'See settings and their history in scope', true, true),
+  define('settings:change', 'Change settings and feature switches in scope (risky ones need approval)', false, true),
+  define('approvals:read', 'See approval requests in scope', true, true),
+  define('approvals:decide', 'Approve or reject requests made by someone else', false, true),
+  define('audit:read', 'Read the audit log in scope', true, true),
+];
+
+const BY_KEY = new Map(PERMISSIONS.map((p) => [p.key, p]));
+
+export function isPermission(key: string): boolean {
+  return BY_KEY.has(key);
+}
+
+export function definition(key: string): PermissionDefinition {
+  const found = BY_KEY.get(key);
+  if (!found) throw new Error(`unknown permission ${key}`);
+  return found;
+}
+
+export type Level = 'L1' | 'L2' | 'L3' | 'L4' | 'viewer';
+export const LEVELS: readonly Level[] = ['L1', 'L2', 'L3', 'L4', 'viewer'];
+
+/** Problems with a role's permission list: unknown keys, or write permissions on a viewer role. */
+export function rolePermissionProblems(level: Level, permissions: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const key of permissions) {
+    const found = BY_KEY.get(key);
+    if (!found) problems.push(`unknown permission ${key}`);
+    else if (level === 'viewer' && !found.readOnly) problems.push(`viewer roles cannot hold ${key}`);
+  }
+  return problems;
+}
+
+export interface Assignment {
+  readonly roleCode: string;
+  readonly level: Level;
+  readonly permissions: ReadonlySet<string>;
+  /** Geography node the assignment covers; null covers the whole platform. */
+  readonly scopeNodeId: string | null;
+  readonly organisationId: string | null;
+}
+
+export interface Target {
+  /** Ancestors of the target from the country down to the target itself; empty for platform-wide data. */
+  readonly path: readonly string[];
+  readonly organisationId?: string | null;
+}
+
+export const PLATFORM: Target = { path: [] };
+
+/** Whether one assignment covers the target's place and organisation. */
+export function covers(assignment: Assignment, target: Target): boolean {
+  if (assignment.organisationId && assignment.organisationId !== (target.organisationId ?? null)) return false;
+  if (assignment.scopeNodeId === null) return true;
+  return target.path.includes(assignment.scopeNodeId);
+}
+
+/** The access check: some active assignment holds the permission and covers the target. */
+export function allows(assignments: readonly Assignment[], permission: string, target: Target): boolean {
+  if (!BY_KEY.has(permission)) return false;
+  return assignments.some((a) => a.permissions.has(permission) && covers(a, target));
+}
+
+/** Geography nodes at which the caller holds the permission (null = everywhere), for filtering lists. */
+export function scopesFor(assignments: readonly Assignment[], permission: string): Array<string | null> {
+  const scopes = new Set<string | null>();
+  for (const a of assignments) if (a.permissions.has(permission) && !a.organisationId) scopes.add(a.scopeNodeId);
+  return scopes.has(null) ? [null] : [...scopes];
+}
