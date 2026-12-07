@@ -4,6 +4,47 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.24.0] · 2026-12-07 · Agent: Claude
+- **Phase 2 partners** (DEC-35, MW-17; `docs/rebuild/PHASE2.md`; migration 006, schema `partners`).
+  - Partners of five types (supplier, distributor, service company, individual professional, centre; one partner can
+    be several), numbered PT-1001 onwards, looked after by a state, city or area team. Each type opens for
+    applications per place (`partners.*_allowed`).
+  - The file is verified part by part: business details, PAN, GSTIN (check digit; must carry the partner's PAN),
+    Udyam, bank account, and documents with expiry dates. Each part is verified or rejected with a reason by someone
+    other than the person who entered it; every decision is kept (append-only). Changed business details go back for
+    verification.
+  - Bank account numbers are stored sealed (AES-256-GCM under `GETITALL_SECRET_KEY`); only the last four digits are
+    shown. A new account after a verified one puts payouts on hold until it is verified (Phase 5 honours the hold).
+  - Agreement versions per partner type (text, commission, fees), published by `partners:agreements`. Acceptance
+    stores the version, time, IP and browser; staff can record a signed paper copy (marked on behalf).
+  - Activation only by a second person (`partners:approve`) once everything is in place: verified business details
+    and PAN, a GSTIN for the types in `partners.gstin_required_types`, a verified bank account, the documents each
+    type needs (`partners.documents.<type>`), the agreement accepted, and at least one place covered.
+  - Categories are approved per partner once the licences the category names are verified. Coverage by state, city
+    or area, optionally narrowed to pincodes.
+  - Offers: a partner offers a product or service, everywhere they cover or in one place, at their own price list
+    (price lists now have a seller) or at a price on request, with a minimum order and lead time. An offer sells only
+    while the partner is active, of a type that fits, covers the place, is approved for the category, holds every
+    licence it needs (verified and in date: an expired licence stops the offer the next day), and, for a brand that
+    allows only authorised sellers, owns the brand or holds its verified authorisation. Brands record their owner.
+  - "Why this price?" now compares GETITALL's own lists with every partner offer that may sell here, chooses the one
+    shown first by the existing setting `catalogue.offer_ranking` (lowest price, nearest, own stock first; best rating
+    falls back to lowest price until ratings in Phase 5), applies the partner's minimum order, and lists every
+    partner that cannot sell there and why.
+  - The fourth availability switch: setting `availability.needs_partner_offer` (off by default; switch on per city
+    once its partners are onboarded) makes an item available only where a verified partner offers it.
+  - Partner workspace inside the console ("My partner business", for people who are not GETITALL staff): their own
+    file with every reviewer's reason, documents, accepting the agreement themselves, pausing offers. The API already
+    lets a partner's owner keep coverage, team and offers; the separate partner site comes later.
+  - Roles `partner_onboarding_officer` and `partner_approver`; permissions `partners:read|manage|verify|approve|agreements`.
+  - Console: Partners, Expiring partner documents (window: `partners.document_reminder_days`), Partner agreements,
+    My partner business; a seller on price lists; the brand owner; partner offers on "Why this price?".
+- Verified: 59 API tests (new: the full partner flow with four partner types, partner rules unit tests), browser test
+  (adds a partner and its PAN; the person who entered it cannot verify; a second admin verifies), lint, types, smoke,
+  both release checks.
+- Not verified: on core-node (owner runs the update below); document expiry reminders by message (listed in the
+  console for now). Next: 0.25.0 bulk upload, academy, assortments, AMC templates and the Phase 2 exit test.
+
 ## [0.23.0] · 2026-12-07 · Agent: Claude
 - **Phase 2 pricing and buyers** (DEC-34, MW-16; `docs/rebuild/PHASE2.md`; migration 005, schemas `pricing` and
   `accounts`).

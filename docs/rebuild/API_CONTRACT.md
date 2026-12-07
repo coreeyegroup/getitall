@@ -27,7 +27,7 @@ with each module and the typed client in `packages/api-client` is generated from
 | Webhooks out (Option, Phase 8) | Signed, retried with back-off, event catalogue versioned like the API |
 | Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` from the API; HTTPS and HSTS at Caddy |
 
-## Endpoints that exist now (0.23.0)
+## Endpoints that exist now (0.24.0)
 
 All under `/api/v1` except `/health`. Every route needs `Authorization: Bearer <token>` except the three marked
 *public*. The console (served at `/console`, same origin) instead logs in with `"session": "cookie"`: the API sets
@@ -97,3 +97,24 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | `GET /pricing/quotes` · `GET /pricing/quotes/{id}` · `POST /pricing/quotes` | `pricing:read` / `pricing:quotes` at the place | Quotes for an account or person |
 | `PUT /pricing/quotes/{id}` | `pricing:quotes` | `version`, `lines` (option single or good/better/best, catalogue variant or free text, quantity, price), `title`, `validUntil`, `terms` |
 | `POST /pricing/quotes/{id}/send` · `/respond` | `pricing:quotes` | Send (approval `pricing.quote.send` when the discount is above `pricing.quote_discount_approval_bp`) · `decision` accept (with `option`), reject or withdraw |
+| `GET /partners` · `GET /partners/{id}` | `partners:read` (by the partner's place), or the partner's own staff for `{id}` | Partners (filters `status`, `type`, `q` incl. PT number, PAN, GSTIN) · the whole file: tax IDs, bank accounts (last four only), documents with expiry state, staff, categories, coverage, offers, agreement state, decisions, `readiness` (what still stops activation) |
+| `GET /partners/mine` | any logged-in person | The partners the caller works for, with their roles (partner workspace) |
+| `POST /partners` · `PATCH /partners/{id}` | `partners:manage` at the place (`PATCH` also the partner's owner) | `legalName`, `tradeName`, `constitution`, `types` (supplier, distributor, service_company, professional, centre; open per place by setting), `homeNodeId`, `phone`, `email`, `address`, `pincode`. A change sends the business details back for verification |
+| `POST /partners/{id}/tax-ids` · `POST /partners/tax-ids/{id}/remove` | `partners:manage`, or the partner's owner or accounts | `kind` pan, gstin (check digit; must carry the partner's PAN) or udyam; `value` |
+| `POST /partners/{id}/bank-accounts` | `partners:manage`, or the partner's owner or accounts | `holderName`, `ifsc`, `accountNumber` (stored sealed; never returned), `method` cancelled_cheque or penny_drop. Replaces the current account; payouts go on hold after a verified one |
+| `POST /partners/{id}/documents` · `POST /partners/documents/{id}/remove` | `partners:manage`, or the partner's people (not technicians) | `docType` (short code, for example fssai, brand_authorisation), `categoryId`, `brandId`, `number`, `issuedOn`, `expiresOn` (not in the past), `fileUrl` (https), `note` |
+| `POST /partners/parts/{part}/{id}/decide` | `partners:verify` at the place, never the person who entered the part | `part` business, tax_id, bank_account, document or category; `decision` verified or rejected; `reason`. A category needs its licences verified first |
+| `POST /partners/{id}/activate` | `partners:manage` | `note` → approval `partners.partner.activate` decided by someone else with `partners:approve`; refused while `readiness` lists anything |
+| `POST /partners/{id}/status` | `partners:approve` | `version`, `status` suspended (from active), active (from suspended) or closed; `reason` |
+| `GET /partners/agreements` · `POST /partners/agreements` · `POST /partners/agreements/{id}/publish` | any logged-in person / `partners:agreements` | Agreement versions per partner type (`title`, `body`, `commissionBp`, `feeTerms`); publishing retires the previous version |
+| `POST /partners/{id}/agreements/{versionId}/accept` | the partner's owner (their IP and browser are stored) or `partners:manage` (recorded on behalf) | Accept the published version for one of the partner's types |
+| `POST /partners/{id}/staff` · `POST /partners/staff/{id}/remove` | `partners:manage`, or the partner's owner | `personId`, `role` owner, catalogue_manager, accounts or technician |
+| `POST /partners/{id}/categories` · `POST /partners/categories/{id}/remove` | `partners:manage`, or the partner's owner or catalogue manager | Request a category (the partner's type must fit products or services); a verifier approves it with `decide` |
+| `POST /partners/{id}/coverage` · `POST /partners/coverage/{id}/remove` | `partners:manage`, or the partner's owner | `nodeId` (state, city or area), optional `pincodes` served by open areas inside it |
+| `POST /partners/{id}/offers` · `PATCH /partners/offers/{id}` · `GET /partners/offers?itemId=&nodeId=` | `partners:manage`, or the partner's owner or catalogue manager / `partners:read` | `itemId`, `nodeId` (a covered place; empty: everywhere covered), `priceListId` (the partner's own list; empty: price on request), `minOrderQty`, `leadTimeHours`, `note`; pause, resume, retire. `GET` lists offers on an item and, with `nodeId`, which may sell there and why not |
+| `GET /partners/documents/expiring?days=` | `partners:read` | Documents expired or expiring within `days` (default `partners.document_reminder_days`) in the caller's places |
+
+Changed in 0.24.0: `POST /pricing/lists` takes `sellerId` (a partner) and `GET /pricing/lists` filters by it;
+`GET /pricing/resolve` adds `source.sellerId`, `source.sellerName`, `source.offerId`, `candidates[].seller` and
+`offers` (`eligible`, `blocked` with reasons); `GET /catalogue/availability/explain` adds `offers`; brands take
+`ownerPartnerId` (a supplier partner).

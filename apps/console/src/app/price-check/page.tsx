@@ -19,8 +19,9 @@ import { Badge, ErrorNote, Field, useLoad } from '../../lib/ui';
 
 interface Answer {
   available: boolean; priceOnRequest: boolean; reasons: string[]; steps: string[]; quantity: number; breakMinQty?: number | null; strikePaise?: number | null;
-  source?: { type: string; id: string; name: string };
-  candidates: Array<{ listId: string; listName: string; targetType: string; place: string; pricePaise: number; includesGst: boolean; chosen: boolean; why: string }>;
+  source?: { type: string; id: string; name: string; sellerId?: string | null; sellerName?: string };
+  candidates: Array<{ listId: string; listName: string; targetType: string; place: string; pricePaise: number; includesGst: boolean; chosen: boolean; why: string; seller?: string }>;
+  offers?: { eligible: Array<{ partnerId: string; partnerName: string }>; blocked: Array<{ partnerId: string; partnerName: string; reasons: string[] }> };
   item: { itemName: string; variantName: string; mrpPaise: number | null; gstRateBp: number; packUnits: number | null };
   price?: { statedPaise: number; includesGst: boolean; unitGrossPaise: number; unitNetPaise: number; totalGrossPaise: number; totalNetPaise: number };
 }
@@ -71,6 +72,7 @@ function PriceCheck() {
               <dt>Price</dt><dd><b>{money(a.price.unitGrossPaise)}</b> with GST, {money(a.price.unitNetPaise)} without, per {a.item.packUnits && a.item.packUnits > 1 ? `pack of ${a.item.packUnits}` : 'unit'}{a.strikePaise ? <> · was <s>{money(a.strikePaise)}</s></> : null}</dd>
               <dt>For {a.quantity}</dt><dd>{money(a.price.totalGrossPaise)} with GST ({money(a.price.totalNetPaise)} without)</dd>
               <dt>From</dt><dd>{a.source?.type === 'quote' ? <Link href={`/quotes/?id=${a.source.id}`}>Quote {a.source.name}</Link> : <Link href={`/pricing/?id=${a.source?.id}`}>{a.source?.name}</Link>}</dd>
+              {a.source?.sellerName ? <><dt>Sold by</dt><dd>{a.source.sellerId ? <Link href={`/partners/?id=${a.source.sellerId}`}>{a.source.sellerName}</Link> : a.source.sellerName}</dd></> : null}
               <dt>MRP</dt><dd>{money(a.item.mrpPaise)}</dd>
             </dl>
           ) : null}
@@ -81,11 +83,20 @@ function PriceCheck() {
             <>
               <h3>Price lists considered</h3>
               <div className="table-wrap"><table>
-                <thead><tr><th>List</th><th>For</th><th>Where</th><th>Price</th><th>Result</th></tr></thead>
+                <thead><tr><th>Seller</th><th>List</th><th>For</th><th>Where</th><th>Price</th><th>Result</th></tr></thead>
                 <tbody>{a.candidates.map((c) => (
-                  <tr key={c.listId}><td><Link href={`/pricing/?id=${c.listId}`}>{c.listName}</Link></td><td>{c.targetType.replace('_', ' ')}</td><td>{c.place}</td><td>{money(c.pricePaise)} {c.includesGst ? 'incl.' : 'excl.'} GST</td><td>{c.chosen ? <b>chosen</b> : c.why}</td></tr>
+                  <tr key={c.listId}><td>{c.seller ?? 'GETITALL'}</td><td><Link href={`/pricing/?id=${c.listId}`}>{c.listName}</Link></td><td>{c.targetType.replace('_', ' ')}</td><td>{c.place}</td><td>{money(c.pricePaise)} {c.includesGst ? 'incl.' : 'excl.'} GST</td><td>{c.chosen ? <b>chosen</b> : c.why}</td></tr>
                 ))}</tbody>
               </table></div>
+            </>
+          ) : null}
+          {a.offers && (a.offers.eligible.length || a.offers.blocked.length) ? (
+            <>
+              <h3>Partner offers here</h3>
+              <ul>
+                {a.offers.eligible.map((o) => <li key={o.partnerId}><Link href={`/partners/?id=${o.partnerId}`}>{o.partnerName}</Link>: may sell here</li>)}
+                {a.offers.blocked.map((o) => <li key={o.partnerId}><Link href={`/partners/?id=${o.partnerId}`}>{o.partnerName}</Link>: cannot sell here, because {o.reasons.join('; ')}</li>)}
+              </ul>
             </>
           ) : null}
           {a.priceOnRequest ? <p><Link href="/quotes/">Make a quote</Link> for this buyer.</p> : null}

@@ -11,7 +11,7 @@
  * Must never: use floating-point money, sell above MRP, apply a change a checker did not see, or let a caller change
  *   prices outside their places.
  * Dependencies: core (db, access, errors), audit, approvals, settings, catalogue (availability), accounts (buyer
- *   context), ./rules. Consumers: pricing.controller, later checkout and booking.
+ *   context), partners (offers that may sell here), ./rules. Consumers: pricing.controller, later checkout and booking.
  */
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { uuidv7 } from '@getitall/db';
@@ -25,11 +25,13 @@ import { ApprovalsService } from '../approvals/approvals.service';
 import { SettingsService } from '../settings/settings.service';
 import { CatalogueService } from '../catalogue/catalogue.service';
 import { AccountsService } from '../accounts/accounts.service';
+import { PartnersService } from '../partners/partners.service';
+import { chooseSeller, type OfferRanking } from '../partners/rules';
 import { applyAdjustment, breakProblems, inr, quantityProblem, rank, unitPrice, withAndWithoutGst, type Break, type BuyerType, type TargetType } from './rules';
 
 export interface ListInput {
   code: string; name: string; targetType: TargetType; targetBuyerType?: BuyerType | null; targetGroupId?: string | null; targetOrganisationId?: string | null;
-  nodeId: string | null; includesGst: boolean; validFrom?: Date | null; validTo?: Date | null; note?: string | null;
+  nodeId: string | null; includesGst: boolean; validFrom?: Date | null; validTo?: Date | null; note?: string | null; sellerId?: string | null;
 }
 export interface ListChange { version: number; name?: string; includesGst?: boolean; validFrom?: Date | null; validTo?: Date | null; note?: string | null; status?: 'active' | 'retired' }
 export interface LineInput { variantId: string; packId?: string | null; pricePaise: number; strikePaise?: number | null; breaks?: Break[]; minQty?: number; maxQty?: number | null; stepQty?: number }
@@ -38,10 +40,10 @@ export interface ResolveInput { variantId: string; packId?: string | null; nodeI
 
 const LIST = `l.id, l.code, l.name, l.target_type as "targetType", l.target_buyer_type as "targetBuyerType", l.target_group_id as "targetGroupId", g.name as "targetGroupName",
   l.target_organisation_id as "targetOrganisationId", o.legal_name as "targetOrganisationName", l.node_id as "nodeId", n.name as "nodeName", n.level as "nodeLevel",
-  l.seller_id as "sellerId", l.includes_gst as "includesGst", l.valid_from as "validFrom", l.valid_to as "validTo", l.status, l.note, l.version,
+  l.seller_id as "sellerId", sp.number as "sellerNumber", coalesce(sp.trade_name, sp.legal_name) as "sellerName", l.includes_gst as "includesGst", l.valid_from as "validFrom", l.valid_to as "validTo", l.status, l.note, l.version,
   l.created_at as "createdAt", l.updated_at as "updatedAt"`;
 const LIST_FROM = `pricing.price_lists l left join accounts.buyer_groups g on g.id = l.target_group_id left join accounts.organisations o on o.id = l.target_organisation_id
-  left join geography.nodes n on n.id = l.node_id`;
+  left join geography.nodes n on n.id = l.node_id left join partners.partners sp on sp.id = l.seller_id`;
 const LINE = `pl.id, pl.list_id as "listId", pl.variant_id as "variantId", v.code as "variantCode", v.name as "variantName", i.id as "itemId", i.name as "itemName", i.kind as "itemKind",
   pl.pack_id as "packId", pk.name as "packName", pk.units as "packUnits", v.mrp_paise as "mrpPaise", pl.price_paise as "pricePaise", pl.strike_paise as "strikePaise", pl.breaks,
   pl.min_qty as "minQty", pl.max_qty as "maxQty", pl.step_qty as "stepQty", pl.source, pl.rule_id as "ruleId", pl.status, pl.approval_id as "approvalId", pl.version, pl.updated_at as "updatedAt"`;
@@ -64,6 +66,7 @@ export class PricingService implements OnModuleInit {
     private readonly settings: SettingsService,
     private readonly catalogue: CatalogueService,
     private readonly accounts: AccountsService,
+    private readonly partners: PartnersService,
   ) {}
 
   onModuleInit(): void {
@@ -101,7 +104,7 @@ export class PricingService implements OnModuleInit {
   private requireRead(actor: Actor) { if (!this.access.holdsAnywhere(actor, 'pricing:read')) throw forbidden(); }
 
   // ── price lists ───────────────────────────────────────────────────────────────────────────────────────────────
-  async listLists(actor: Actor, filter: { status?: string; targetType?: string; q?: string }) {
+  async listLists(actor: Actor, filter: { status?: string; targetType?: string; q?: string; sellerId?: string }) {
     this.requireRead(actor);
     const where: string[] = [];
     const params: unknown[] = [];
@@ -109,6 +112,7 @@ export class PricingService implements OnModuleInit {
     if (filter.status) add('l.status = ?', filter.status);
     if (filter.targetType) add('l.target_type = ?', filter.targetType);
     if (filter.q) add('(l.name ilike ? or l.code ilike ?)', `%${filter.q.replace(/[%_]/g, '')}%`);
+    if (filter.sellerId) add('l.seller_id = ?', filter.sellerId);
     const { rows } = await this.db.pool.query(
       `select ${LIST}, (select count(*)::int from pricing.price_lines pl where pl.list_id = l.id and pl.status = 'active') as "lineCount"
          from ${LIST_FROM} ${where.length ? 'where ' + where.join(' and ') : ''} order by l.status, l.name limit 500`, params);
@@ -134,12 +138,13 @@ export class PricingService implements OnModuleInit {
       await this.access.require(actor, 'pricing:manage', input.nodeId, client);
       if (input.targetGroupId && !(await client.query(`select 1 from accounts.buyer_groups where id = $1 and status = 'active'`, [input.targetGroupId])).rowCount) throw badRequest('No such active buyer group.');
       if (input.targetOrganisationId && !(await client.query(`select 1 from accounts.organisations where id = $1 and status <> 'closed'`, [input.targetOrganisationId])).rowCount) throw badRequest('No such open account.');
+      if (input.sellerId && !(await client.query(`select 1 from partners.partners where id = $1 and status <> 'closed'`, [input.sellerId])).rowCount) throw badRequest('No such open partner.');
       const id = uuidv7();
       await client.query(
-        `insert into pricing.price_lists (id, code, name, target_type, target_buyer_type, target_group_id, target_organisation_id, node_id, includes_gst, valid_from, valid_to, note, created_by, updated_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)`,
+        `insert into pricing.price_lists (id, code, name, target_type, target_buyer_type, target_group_id, target_organisation_id, node_id, includes_gst, valid_from, valid_to, note, created_by, updated_by, seller_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14)`,
         [id, input.code, input.name, input.targetType, input.targetBuyerType ?? null, input.targetGroupId ?? null, input.targetOrganisationId ?? null, input.nodeId,
-          input.includesGst, input.validFrom ?? null, input.validTo ?? null, input.note ?? null, actor.personId],
+          input.includesGst, input.validFrom ?? null, input.validTo ?? null, input.note ?? null, actor.personId, input.sellerId ?? null],
       ).catch((error: { code?: string }) => { throw error.code === '23505' ? conflict(`A price list with code ${input.code} exists.`) : error; });
       await this.audit.write(client, actor, meta, { action: 'pricing.list.created', subjectType: 'pricing.list', subjectId: id, scopeNodeId: input.nodeId, detail: { ...input } });
       return this.getList(actor, id, client);
@@ -413,35 +418,68 @@ export class PricingService implements OnModuleInit {
       }
     }
 
-    // 2. Price lists that target this buyer, cover this place and are valid now, with a line for this variant.
+    // 2. Price lists that target this buyer, cover this place and are valid now, with a line for this variant: GETITALL's
+    //    own lists, and the lists of partners whose offer may sell here.
+    const offers = await this.partners.offersAt(db, facts.itemId, input.nodeId, at);
+    const offerByList = new Map(offers.eligible.filter((o) => o.priceListId).map((o) => [o.priceListId as string, o]));
+    const offerSummary = { eligible: offers.eligible.map((o) => ({ partnerId: o.partnerId, partnerName: o.partnerName, priceListId: o.priceListId, minOrderQty: o.minOrderQty, leadTimeHours: o.leadTimeHours })), blocked: offers.blocked };
+    for (const b of offers.blocked) steps.push(`Offer from ${b.partnerName} cannot sell here: ${b.reasons.join('; ')}.`);
     const rows = (await db.query(
       `select l.id as "listId", l.name as "listName", l.code, l.target_type as "targetType", l.node_id as "nodeId", n.name as "nodeName", coalesce(array_length(n.path, 1), 0) as "placeDepth",
-              l.created_at as "createdAt", l.includes_gst as "includesGst", pl.id as "lineId", pl.price_paise as "pricePaise", pl.strike_paise as "strikePaise", pl.breaks,
+              l.created_at as "createdAt", l.includes_gst as "includesGst", l.seller_id as "sellerId", pl.id as "lineId", pl.price_paise as "pricePaise", pl.strike_paise as "strikePaise", pl.breaks,
               pl.min_qty as "minQty", pl.max_qty as "maxQty", pl.step_qty as "stepQty", pl.pack_id as "packId"
          from pricing.price_lists l join pricing.price_lines pl on pl.list_id = l.id and pl.status = 'active' and pl.variant_id = $1
               and (pl.pack_id = $2 or (pl.pack_id is null and $2::uuid is null)) left join geography.nodes n on n.id = l.node_id
-        where l.status = 'active' and l.seller_id is null and (l.valid_from is null or l.valid_from <= $3) and (l.valid_to is null or l.valid_to > $3)
+        where l.status = 'active' and (l.seller_id is null or l.id = any($8::uuid[])) and (l.valid_from is null or l.valid_from <= $3) and (l.valid_to is null or l.valid_to > $3)
           and (l.node_id is null or l.node_id = any($4::uuid[]))
           and (l.target_type = 'everyone' or (l.target_type = 'buyer_type' and l.target_buyer_type = $5)
                or (l.target_type = 'group' and l.target_group_id = any($6::uuid[])) or (l.target_type = 'organisation' and l.target_organisation_id = $7))`,
-      [input.variantId, input.packId ?? null, at, target.path, buyer.buyerType, buyer.groups.map((g) => g.id), buyer.organisation?.id ?? null])).rows;
-    const ranked = rank(rows.map((r) => ({ ...r, createdAt: new Date(r.createdAt) })));
-    const describe = (r: (typeof ranked)[number]) => ({
-      listId: r.listId, listName: r.listName, code: r.code, targetType: r.targetType, place: r.nodeName ?? 'Whole platform', pricePaise: Number(r.pricePaise), includesGst: r.includesGst,
+      [input.variantId, input.packId ?? null, at, target.path, buyer.buyerType, buyer.groups.map((g) => g.id), buyer.organisation?.id ?? null, [...offerByList.keys()]])).rows
+      .filter((r) => r.sellerId === null || offerByList.get(r.listId)?.partnerId === r.sellerId);
+    // Each seller's own price first (the usual list order), then which seller the buyer sees first (setting).
+    const bySeller = new Map<string, typeof rows>();
+    for (const r of rows) bySeller.set(r.sellerId ?? 'getitall', [...(bySeller.get(r.sellerId ?? 'getitall') ?? []), r]);
+    const sellers = [...bySeller.values()].map((group) => {
+      const ranked = rank(group.map((r) => ({ ...r, createdAt: new Date(r.createdAt) })));
+      const best = ranked[0];
+      const offer = best.sellerId ? offerByList.get(best.listId) ?? null : null;
+      const unit = unitPrice(Number(best.pricePaise), best.breaks as Break[], input.quantity).pricePaise;
+      return {
+        sellerId: best.sellerId as string | null, sellerName: offer ? offer.partnerName : 'GETITALL', ranked, best, offer,
+        grossPaise: withAndWithoutGst(unit, best.includesGst, facts.gstRateBp).gross, depth: offer ? offer.depth : best.placeDepth, since: offer ? offer.createdAt : best.createdAt,
+      };
     });
-    const candidates = ranked.map((r, i) => ({ ...describe(r), chosen: i === 0, why: i === 0 ? 'chosen' : whyNot(ranked[0], r) }));
-    if (!ranked.length) {
-      steps.push('No active price list for this buyer and place has a price for this item: price on request (a quote).');
-      return { available: false, priceOnRequest: true, reasons: blocked, steps, candidates, item: this.itemFacts(facts), buyer, quantity: input.quantity, availability };
+    const ranking = await this.settings.value<OfferRanking>('catalogue.offer_ranking', input.nodeId, db);
+    const { order, note } = chooseSeller(sellers, ranking);
+    const describe = (r: (typeof sellers)[number]['ranked'][number], seller: string) => ({
+      listId: r.listId, listName: r.listName, code: r.code, targetType: r.targetType, place: r.nodeName ?? 'Whole platform', pricePaise: Number(r.pricePaise), includesGst: r.includesGst, seller,
+    });
+    const candidates = order.flatMap((s, si) => s.ranked.map((r, i) => ({
+      ...describe(r, s.sellerName), chosen: si === 0 && i === 0,
+      why: si === 0 && i === 0 ? 'chosen' : i > 0 ? whyNot(s.ranked[0], r) : `${order[0].sellerName} comes first: ${note}`,
+    })));
+    if (!order.length) {
+      const onRequest = offers.eligible.filter((o) => !o.priceListId || !offerByList.has(o.priceListId));
+      steps.push(onRequest.length
+        ? `${onRequest.map((o) => o.partnerName).join(', ')} offer${onRequest.length === 1 ? 's' : ''} it here without a price for this buyer: price on request (a quote).`
+        : 'No active price list for this buyer and place has a price for this item: price on request (a quote).');
+      return { available: false, priceOnRequest: true, reasons: blocked, steps, candidates, item: this.itemFacts(facts), buyer, quantity: input.quantity, availability, offers: offerSummary };
     }
-    const best = ranked[0];
+    const chosen = order[0];
+    const best = chosen.best;
+    if (order.length > 1) steps.push(`${order.length} sellers have a price here; ${note} (setting catalogue.offer_ranking): ${chosen.sellerName}.`);
+    if (chosen.offer) {
+      steps.push(`Sold by ${chosen.offer.partnerName} (partner ${chosen.offer.partnerNumber})${chosen.offer.leadTimeHours !== null ? `, ready in ${chosen.offer.leadTimeHours} hours` : ''}.`);
+      if (input.quantity < chosen.offer.minOrderQty) blocked.push(`${chosen.offer.partnerName}'s minimum order is ${chosen.offer.minOrderQty}.`);
+    }
     steps.push(`Price list "${best.listName}" wins: ${TARGET_TEXT[best.targetType as TargetType]}, set for ${best.nodeName ?? 'the whole platform'}.`);
     const breaks = best.breaks as Break[];
     const { pricePaise, breakMinQty } = unitPrice(Number(best.pricePaise), breaks, input.quantity);
     if (breakMinQty) steps.push(`Volume break for ${breakMinQty} or more applies to a quantity of ${input.quantity}.`);
     const quantityIssue = quantityProblem(input.quantity, { minQty: best.minQty, maxQty: best.maxQty, stepQty: best.stepQty });
     if (quantityIssue) blocked.push(quantityIssue);
-    return this.answer({ blocked, steps, facts, input, includesGst: best.includesGst, unit: pricePaise, source: { type: 'list', id: best.listId, name: best.listName, lineId: best.lineId }, candidates, breakMinQty, strikePaise: num(best.strikePaise), quantityIssue, buyer, availability });
+    const source = { type: 'list', id: best.listId, name: best.listName, lineId: best.lineId, sellerId: chosen.sellerId, sellerName: chosen.sellerName, offerId: chosen.offer?.offerId ?? null };
+    return { ...this.answer({ blocked, steps, facts, input, includesGst: best.includesGst, unit: pricePaise, source, candidates, breakMinQty, strikePaise: num(best.strikePaise), quantityIssue, buyer, availability }), offers: offerSummary };
   }
 
   private itemFacts(facts: VariantFacts) {

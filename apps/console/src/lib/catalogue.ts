@@ -22,7 +22,7 @@ export interface Attribute {
   options: string[]; required: boolean; shown: boolean; filter: boolean; variant: boolean; sortOrder: number; status: string; version: number; inherited?: boolean;
 }
 export interface CategoryDetail extends Category { ancestors: Array<{ id: string; code: string; name: string }>; attributes: Attribute[] }
-export interface Reference { id: string; code: string; name: string; description?: string; authorisedSellersOnly?: boolean; status: string; version: number }
+export interface Reference { id: string; code: string; name: string; description?: string; authorisedSellersOnly?: boolean; ownerPartnerId?: string | null; ownerPartnerName?: string | null; status: string; version: number }
 
 export interface Pack { id?: string; code: string; name: string; units: number; buyerTypes: string[]; minQty: number; maxQty: number | null; stepQty: number }
 export interface Variant {

@@ -123,7 +123,7 @@ export class CatalogueController {
   @Post('brands')
   createBrand(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Body() body: unknown) {
     const input = new Input(body);
-    const brand = { code: input.required('code', { pattern: CODE, patternHint: codeHint }), name: input.required('name', { max: 120 }), authorisedSellersOnly: input.boolean('authorisedSellersOnly') };
+    const brand = { code: input.required('code', { pattern: CODE, patternHint: codeHint }), name: input.required('name', { max: 120 }), authorisedSellersOnly: input.boolean('authorisedSellersOnly'), ownerPartnerId: input.uuid('ownerPartnerId') ?? null };
     input.done();
     return this.catalogue.createReference(actor, meta, 'brands', brand);
   }
@@ -131,7 +131,7 @@ export class CatalogueController {
   @Patch('brands/:id')
   updateBrand(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const input = new Input(body);
-    const change = { version: input.integer('version', { required: true, min: 1 }) as number, name: input.string('name', { max: 120 }), authorisedSellersOnly: input.boolean('authorisedSellersOnly'), status: input.oneOf('status', STATUSES) };
+    const change = { version: input.integer('version', { required: true, min: 1 }) as number, name: input.string('name', { max: 120 }), authorisedSellersOnly: input.boolean('authorisedSellersOnly'), ownerPartnerId: input.has('ownerPartnerId') ? (input.uuid('ownerPartnerId') ?? null) : undefined, status: input.oneOf('status', STATUSES) };
     input.done();
     return this.catalogue.updateReference(actor, meta, 'brands', id, change);
   }

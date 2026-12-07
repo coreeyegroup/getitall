@@ -32,7 +32,7 @@ export function useConsole(): ConsoleState {
   return state;
 }
 
-const NAV: Array<{ href: string; label: string; permission?: string }> = [
+const NAV: Array<{ href: string; label: string; permission?: string; partnerOnly?: boolean }> = [
   { href: '/', label: 'Home' },
   { href: '/places/', label: 'Places', permission: 'geography:read' },
   { href: '/people/', label: 'People and access', permission: 'identity:people:read' },
@@ -46,6 +46,10 @@ const NAV: Array<{ href: string; label: string; permission?: string }> = [
   { href: '/quotes/', label: 'Quotes', permission: 'pricing:read' },
   { href: '/accounts/', label: 'Business and institution accounts', permission: 'accounts:read' },
   { href: '/groups/', label: 'Buyer groups', permission: 'accounts:read' },
+  { href: '/partners/', label: 'Partners', permission: 'partners:read' },
+  { href: '/partner-documents/', label: 'Expiring partner documents', permission: 'partners:read' },
+  { href: '/partner-agreements/', label: 'Partner agreements', permission: 'partners:read' },
+  { href: '/my-partner/', label: 'My partner business', partnerOnly: true },
   { href: '/settings/', label: 'Settings', permission: 'settings:read' },
   { href: '/approvals/', label: 'Approvals', permission: 'approvals:read' },
   { href: '/audit/', label: 'Audit log', permission: 'audit:read' },
@@ -100,7 +104,7 @@ export function Shell({ title, actions, children }: { title: string; actions?: R
   if (error) return <main className="centre"><ErrorNote error={error} /></main>;
   if (!state) return <main className="centre"><p className="muted">Loading…</p></main>;
 
-  const visible = NAV.filter((item) => !item.permission || holds(me, item.permission));
+  const visible = NAV.filter((item) => (item.partnerOnly ? !me?.staff : !item.permission || holds(me, item.permission)));
   return (
     <ConsoleContext.Provider value={state}>
       <div className="frame">

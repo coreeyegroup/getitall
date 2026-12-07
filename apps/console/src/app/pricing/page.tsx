@@ -49,7 +49,7 @@ function Lists() {
               <thead><tr><th>List</th><th>For</th><th>Where</th><th>Lines</th><th>Status</th></tr></thead>
               <tbody>{lists.data.map((l) => (
                 <tr key={l.id} className={l.id === selectedId ? 'clickable selected' : 'clickable'} onClick={() => select(l.id)}>
-                  <td><b>{l.name}</b><div className="muted mono">{l.code}</div></td><td>{targetText(l)}</td><td>{l.nodeName ?? 'Whole platform'}</td><td>{l.lineCount ?? 0}</td><td><Badge value={l.status} /></td>
+                  <td><b>{l.name}</b><div className="muted mono">{l.code}</div>{l.sellerName ? <div className="muted">Seller: {l.sellerName}</div> : null}</td><td>{targetText(l)}</td><td>{l.nodeName ?? 'Whole platform'}</td><td>{l.lineCount ?? 0}</td><td><Badge value={l.status} /></td>
                 </tr>
               ))}</tbody>
             </table></div>
@@ -65,7 +65,8 @@ function Lists() {
 }
 
 function ListForm({ onDone }: { onDone: (l: PriceListDetail) => void }) {
-  const [form, setForm] = useState({ name: '', code: '', targetType: 'everyone', targetBuyerType: 'business', targetGroupId: '', targetOrganisationId: '', nodeId: null as string | null, includesGst: true, validFrom: '', validTo: '', note: '' });
+  const [form, setForm] = useState({ name: '', code: '', targetType: 'everyone', targetBuyerType: 'business', targetGroupId: '', targetOrganisationId: '', nodeId: null as string | null, includesGst: true, validFrom: '', validTo: '', note: '', sellerId: '' });
+  const partners = useLoad(() => api.get<{ data: Array<{ id: string; number: string; legalName: string; tradeName: string | null; status: string }> }>('/partners?limit=500').then((r) => r.data.filter((p) => p.status !== 'closed')).catch(() => []), []);
   const groups = useLoad(() => api.get<{ data: BuyerGroup[] }>('/accounts/groups').then((r) => r.data.filter((g) => g.status === 'active')), []);
   const accounts = useLoad(() => api.get<{ data: Organisation[] }>('/accounts/organisations?limit=500').then((r) => r.data.filter((o) => o.status !== 'closed')), []);
   const { busy, error, run } = useAction();
@@ -78,7 +79,7 @@ function ListForm({ onDone }: { onDone: (l: PriceListDetail) => void }) {
       ...(form.targetType === 'group' ? { targetGroupId: form.targetGroupId } : {}),
       ...(form.targetType === 'organisation' ? { targetOrganisationId: form.targetOrganisationId } : {}),
       ...(form.validFrom ? { validFrom: new Date(form.validFrom).toISOString() } : {}), ...(form.validTo ? { validTo: new Date(form.validTo).toISOString() } : {}),
-      ...(form.note.trim() ? { note: form.note.trim() } : {}),
+      ...(form.note.trim() ? { note: form.note.trim() } : {}), ...(form.sellerId ? { sellerId: form.sellerId } : {}),
     }), onDone);
   };
   return (
@@ -95,6 +96,9 @@ function ListForm({ onDone }: { onDone: (l: PriceListDetail) => void }) {
       {form.targetType === 'organisation' ? (
         <Field label="Account"><select value={form.targetOrganisationId} onChange={(e) => setForm({ ...form, targetOrganisationId: e.target.value })} required><option value="">Choose…</option>{accounts.data?.map((o) => <option key={o.id} value={o.id}>{o.legalName}</option>)}</select></Field>
       ) : null}
+      <Field label="Seller" hint="GETITALL, or a partner whose offers use this list">
+        <select aria-label="Seller" value={form.sellerId} onChange={(e) => setForm({ ...form, sellerId: e.target.value })}><option value="">GETITALL</option>{partners.data?.map((p) => <option key={p.id} value={p.id}>{p.tradeName ?? p.legalName} ({p.number})</option>)}</select>
+      </Field>
       <Field label="Where" hint="A narrower place beats a wider one for the same buyer"><PlacePicker value={form.nodeId} onChange={(nodeId) => setForm({ ...form, nodeId })} /></Field>
       <label className="checks"><span><input type="checkbox" checked={form.includesGst} onChange={(e) => setForm({ ...form, includesGst: e.target.checked })} /> Prices include GST</span></label>
       <div className="row">

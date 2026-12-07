@@ -38,7 +38,7 @@ export class PricingController {
   @Get('lists')
   lists(@CurrentActor() actor: Actor, @Query() query: unknown) {
     const input = new Input(query);
-    const filter = { status: input.oneOf('status', ['draft', 'active', 'retired'] as const), targetType: input.oneOf('targetType', ['everyone', 'buyer_type', 'group', 'organisation'] as const), q: input.string('q', { max: 60 }) };
+    const filter = { status: input.oneOf('status', ['draft', 'active', 'retired'] as const), targetType: input.oneOf('targetType', ['everyone', 'buyer_type', 'group', 'organisation'] as const), q: input.string('q', { max: 60 }), sellerId: input.uuid('sellerId') };
     input.done();
     return this.pricing.listLists(actor, filter);
   }
@@ -54,6 +54,7 @@ export class PricingController {
       code: input.required('code', { pattern: CODE, patternHint: 'must be lower-case letters, digits and dashes' }), name: input.required('name', { max: 120 }), targetType,
       targetBuyerType: (input.oneOf('targetBuyerType', BUYER_TYPES) ?? null) as BuyerType | null, targetGroupId: input.uuid('targetGroupId') ?? null, targetOrganisationId: input.uuid('targetOrganisationId') ?? null,
       nodeId: input.uuid('nodeId') ?? null, includesGst: input.boolean('includesGst') ?? true, validFrom: input.date('validFrom') ?? null, validTo: input.date('validTo') ?? null, note: input.string('note', { max: 500 }) ?? null,
+      sellerId: input.uuid('sellerId') ?? null,
     };
     if ((targetType === 'buyer_type') !== !!list.targetBuyerType) input.problem('targetBuyerType', 'is needed for, and only for, a buyer-type list');
     if ((targetType === 'group') !== !!list.targetGroupId) input.problem('targetGroupId', 'is needed for, and only for, a buyer-group list');

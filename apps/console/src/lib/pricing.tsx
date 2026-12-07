@@ -24,6 +24,7 @@ export interface PriceList {
   id: string; code: string; name: string; targetType: string; targetBuyerType: string | null; targetGroupId: string | null; targetGroupName: string | null;
   targetOrganisationId: string | null; targetOrganisationName: string | null; nodeId: string | null; nodeName: string | null; nodeLevel: string | null;
   includesGst: boolean; validFrom: string | null; validTo: string | null; status: string; note: string | null; version: number; lineCount?: number;
+  sellerId: string | null; sellerNumber?: string | null; sellerName?: string | null;
 }
 export interface PriceLine {
   id: string; listId: string; variantId: string; variantCode: string; variantName: string; itemId: string; itemName: string; itemKind: string; packId: string | null;
