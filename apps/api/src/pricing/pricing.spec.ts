@@ -241,6 +241,36 @@ test('Phase 2 pricing: lists by buyer and place, rules, breaks, approvals, accou
   assert.equal((await ok(call(leadToken, 'GET', '/pricing/lists'))).data.length, 5);
   assert.equal((await call(leadToken, 'PUT', `/pricing/lists/${retail.id}/lines`, { variantId: citrus.id, pricePaise: 71000 })).status, 403);
   assert.equal((await ok(call(leadToken, 'GET', '/accounts/organisations'))).data.length, 0, 'Bengaluru accounts are outside a Mysuru scope');
+  const leadQuotes = await ok(call(leadToken, 'GET', '/pricing/quotes'));
+  assert.equal(leadQuotes.data.length, 0, 'Bengaluru quotes are outside a Mysuru scope');
+  assert.equal((await call(leadToken, 'GET', `/pricing/quotes/${quote.id}`)).status, 403);
+
+  // ── guards found in review ──
+  // A deep new volume break is a price change too.
+  const sneaky = await ok(call(owner, 'PUT', `/pricing/lists/${retail.id}/lines`, { variantId: lavender.id, pricePaise: 95000, breaks: [{ minQty: 2, pricePaise: 100 }] }));
+  assert.equal(sneaky.approvalRequired, true, 'a 99% cheaper break waits for a second person');
+  // A rejected request no longer blocks a new one.
+  await ok(call(checker, 'POST', `/approvals/${sneaky.approvalId}/reject`, { reason: 'typo' }));
+  assert.equal((await ok(call(owner, 'PUT', `/pricing/lists/${retail.id}/lines`, { variantId: lavender.id, pricePaise: 94000 }))).approvalRequired, false);
+  // The GST basis of a list with prices cannot flip under them.
+  const retailNow = await ok(call(owner, 'GET', `/pricing/lists/${retail.id}`));
+  assert.equal((await call(owner, 'PATCH', `/pricing/lists/${retail.id}`, { version: retailNow.version, includesGst: false })).status, 400);
+  // Activation can be asked again after a rejection.
+  const salon = await ok(call(owner, 'POST', '/accounts/organisations', { buyerType: 'business', type: 'salon', legalName: 'Glow Salon', homeNodeId: blr.id }), 201);
+  await ok(call(owner, 'POST', `/accounts/organisations/${salon.id}/sites`, { name: 'Salon', address: '3 Lake Road, HSR', pincode: '560102', gstin: withGstinCheckDigit('29GLOWS1234F1Z') }), 201);
+  const firstTry = await ok(call(owner, 'POST', `/accounts/organisations/${salon.id}/activate`, { note: 'seen' }));
+  await ok(call(checker, 'POST', `/approvals/${firstTry.approvalId}/reject`, { reason: 'certificate unreadable' }));
+  assert.equal((await ok(call(owner, 'GET', `/accounts/organisations/${salon.id}`))).approvalId, null);
+  assert.equal((await ok(call(owner, 'POST', `/accounts/organisations/${salon.id}/activate`, { note: 'clear copy seen' }))).approvalRequired, true);
+  // A variant removed from the listing cannot be priced or bought.
+  const current = await ok(call(owner, 'GET', `/catalogue/items/${item.id}`));
+  await ok(call(owner, 'PUT', `/catalogue/items/${item.id}/draft`, { draft: { ...current.live, variants: [current.live.variants.find((v: Json) => v.id === citrus.id)] } }));
+  await ok(call(owner, 'POST', `/catalogue/items/${item.id}/submit`));
+  const gone = await resolve({ variantId: lavender.id, nodeId: areaA.id });
+  assert.equal(gone.available, false);
+  assert.match(gone.reasons.join(' '), /removed from the listing/);
+  assert.equal((await call(owner, 'PUT', `/pricing/lists/${retail.id}/lines`, { variantId: lavender.id, pricePaise: 90000 })).status, 400);
+
   const actions = (await ok(call(owner, 'GET', '/audit?limit=500'))).data.map((e: Json) => e.action);
   for (const action of ['pricing.list.created', 'pricing.line.changed', 'pricing.rule.created', 'pricing.quote.accepted', 'accounts.organisation.activated', 'accounts.site.added', 'accounts.group.member_added']) {
     assert.ok(actions.includes(action), `audit should hold ${action}`);

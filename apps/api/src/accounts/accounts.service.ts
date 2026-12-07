@@ -37,7 +37,8 @@ export type OrganisationChange = Partial<Omit<OrganisationInput, 'buyerType' | '
 export interface SiteInput { name: string; address: string; pincode?: string | null; gstin?: string | null; uses?: 'billing' | 'shipping' | 'both' }
 
 const ORGANISATION = `o.id, o.buyer_type as "buyerType", o.type, o.legal_name as "legalName", o.trade_name as "tradeName", o.pan, o.home_node_id as "homeNodeId",
-  n.name as "homeNodeName", n.path as "homePath", o.status, o.approval_id as "approvalId", o.verification_note as "verificationNote", o.verified_at as "verifiedAt",
+  n.name as "homeNodeName", n.path as "homePath", o.status,
+  (select r.id from approvals.requests r where r.id = o.approval_id and r.status = 'pending') as "approvalId", o.verification_note as "verificationNote", o.verified_at as "verifiedAt",
   o.payment_terms as "paymentTerms", o.buying_rules as "buyingRules", o.version, o.created_at as "createdAt", o.updated_at as "updatedAt"`;
 const SITE = `id, organisation_id as "organisationId", name, address, pincode, area_node_id as "areaNodeId", gstin, uses, status, version`;
 

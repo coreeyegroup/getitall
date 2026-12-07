@@ -52,7 +52,7 @@ const QUOTE = `q.id, q.number, q.organisation_id as "organisationId", o.legal_na
 const QUOTE_FROM = `pricing.quotes q left join accounts.organisations o on o.id = q.organisation_id left join identity.persons p on p.id = q.person_id left join geography.nodes n on n.id = q.node_id`;
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
-interface VariantFacts { variantId: string; itemId: string; itemName: string; variantName: string; itemStatus: string; kind: string; mrpPaise: number | null; gstRateBp: number; packUnits: number | null }
+interface VariantFacts { variantId: string; itemId: string; itemName: string; variantName: string; itemStatus: string; kind: string; mrpPaise: number | null; gstRateBp: number; packUnits: number | null; retired: string | null }
 
 @Injectable()
 export class PricingService implements OnModuleInit {
@@ -93,6 +93,11 @@ export class PricingService implements OnModuleInit {
   }
 
   // Price lists are read across places (a city team compares with other cities); changes stay scoped.
+  /** Whether an approval request is still waiting (a rejected or cancelled one no longer blocks a retry). */
+  private async pending(db: Db, approvalId: string): Promise<boolean> {
+    return ((await db.query(`select 1 from approvals.requests where id = $1 and status = 'pending'`, [approvalId])).rowCount ?? 0) > 0;
+  }
+
   private requireRead(actor: Actor) { if (!this.access.holdsAnywhere(actor, 'pricing:read')) throw forbidden(); }
 
   // ── price lists ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -143,12 +148,16 @@ export class PricingService implements OnModuleInit {
 
   async updateList(actor: Actor, meta: RequestMeta, id: string, change: ListChange) {
     return this.db.tx(async (client) => {
-      const list = (await client.query(`select node_id, status, version, name, valid_from, valid_to from pricing.price_lists where id = $1 for update`, [id])).rows[0];
+      const list = (await client.query(`select node_id, status, version, name, valid_from, valid_to, includes_gst from pricing.price_lists where id = $1 for update`, [id])).rows[0];
       if (!list) throw notFound('Price list');
       await this.access.require(actor, 'pricing:manage', list.node_id, client);
       if (list.version !== change.version) throw stale();
       if (list.status === 'retired') throw badRequest('A retired price list cannot change; copy it into a new one.');
       if (change.status === 'active' && list.status !== 'draft') throw badRequest('Only a draft list can be made active.');
+      if (change.includesGst !== undefined && change.includesGst !== list.includes_gst) {
+        const lines = (await client.query(`select 1 from pricing.price_lines where list_id = $1 and status = 'active' limit 1`, [id])).rowCount ?? 0;
+        if (lines) throw badRequest('This list already has prices. Make a new list to state prices the other way (with or without GST), so no price changes unseen.');
+      }
       const from = change.validFrom !== undefined ? change.validFrom : list.valid_from;
       const to = change.validTo !== undefined ? change.validTo : list.valid_to;
       if (from && to && to <= from) throw badRequest('The list must end after it starts.');
@@ -172,14 +181,16 @@ export class PricingService implements OnModuleInit {
     if (!row) throw notFound('Variant');
     const chain = (await db.query(`select gst_rate_bp from catalogue.categories where id = any($1::uuid[]) and gst_rate_bp is not null order by array_length(path, 1) desc limit 1`, [row.path])).rows[0];
     let packUnits: number | null = null;
+    let retired: string | null = row.variantStatus === 'active' ? null : `${row.kind === 'service' ? 'This option' : 'This variant'} was removed from the listing.`;
     if (packId) {
       const pack = (await db.query(`select units, variant_id, status from catalogue.packs where id = $1`, [packId])).rows[0];
       if (!pack || pack.variant_id !== variantId) throw badRequest('That pack does not belong to the variant.');
       packUnits = pack.units;
+      if (pack.status !== 'active') retired ??= 'This pack was removed from the listing.';
     }
     return {
       variantId, itemId: row.itemId, itemName: row.itemName, variantName: row.variantName, itemStatus: row.itemStatus, kind: row.kind,
-      mrpPaise: num(row.mrpPaise), gstRateBp: row.itemGst ?? chain?.gst_rate_bp ?? 0, packUnits,
+      mrpPaise: num(row.mrpPaise), gstRateBp: row.itemGst ?? chain?.gst_rate_bp ?? 0, packUnits, retired,
     };
   }
 
@@ -200,13 +211,13 @@ export class PricingService implements OnModuleInit {
       if (list.status === 'retired') throw badRequest('The price list is retired.');
       const line = await this.checkLine(client, list.includes_gst, input);
       const existing = (await client.query(
-        `select id, price_paise, approval_id from pricing.price_lines where list_id = $1 and variant_id = $2 and coalesce(pack_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce($3::uuid, '00000000-0000-0000-0000-000000000000'::uuid) and status = 'active' for update`,
+        `select id, price_paise, breaks, min_qty, approval_id from pricing.price_lines where list_id = $1 and variant_id = $2 and coalesce(pack_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce($3::uuid, '00000000-0000-0000-0000-000000000000'::uuid) and status = 'active' for update`,
         [listId, line.variantId, line.packId])).rows[0];
-      if (existing?.approval_id) throw conflict('A change to this price is already waiting for a second person.', 'pending_approval');
+      if (existing?.approval_id && (await this.pending(client, existing.approval_id))) throw conflict('A change to this price is already waiting for a second person.', 'pending_approval');
       if (existing && list.status === 'active') {
         const maxBp = await this.settings.value<number>('pricing.max_change_bp', null, client);
         const old = Number(existing.price_paise);
-        if (Math.abs(line.pricePaise - old) * 10000 > old * maxBp) {
+        if (largestChangeBp({ pricePaise: old, breaks: existing.breaks as Break[], minQty: existing.min_qty }, line) > maxBp) {
           const facts = await this.variantFacts(client, line.variantId, line.packId);
           const request = await this.approvals.create(client, actor, meta, {
             kind: 'pricing.line.change', summary: `${facts.itemName} ${facts.variantName}: ${inr(old)} → ${inr(line.pricePaise)} in ${list.name}`,
@@ -223,6 +234,7 @@ export class PricingService implements OnModuleInit {
   private async checkLine(db: Db, includesGst: boolean, input: LineInput): Promise<Required<LineInput>> {
     const line = { variantId: input.variantId, packId: input.packId ?? null, pricePaise: input.pricePaise, strikePaise: input.strikePaise ?? null, breaks: input.breaks ?? [], minQty: input.minQty ?? 1, maxQty: input.maxQty ?? null, stepQty: input.stepQty ?? 1 };
     const facts = await this.variantFacts(db, line.variantId, line.packId);
+    if (facts.retired) throw badRequest(`${facts.retired} It cannot get a new price.`);
     const problems = [...breakProblems(line.pricePaise, line.breaks), ...this.mrpProblems(facts, includesGst, [line.pricePaise, ...line.breaks.map((b) => b.pricePaise)])];
     if (line.strikePaise !== null && line.strikePaise <= line.pricePaise) problems.push('The struck-through price must be above the price.');
     if (line.maxQty !== null && line.maxQty < line.minQty) problems.push('The largest quantity is below the smallest.');
@@ -329,14 +341,14 @@ export class PricingService implements OnModuleInit {
       for (const s of source) {
         const existing = targetByKey.get(key(s));
         if (existing && existing.source === 'manual') { kept.push(existing.id); continue; }
-        if (existing?.approval_id) { kept.push(existing.id); continue; }
+        if (existing?.approval_id && (await this.pending(client, existing.approval_id))) { kept.push(existing.id); continue; }
         const adjust = (p: number) => applyAdjustment(p, rule.adjustment_bp, rule.rounding);
         const breaks = (s.breaks as Break[]).map((b) => ({ minQty: b.minQty, pricePaise: adjust(b.pricePaise) }));
         const line = { variantId: s.variant_id, packId: s.pack_id, pricePaise: adjust(Number(s.price_paise)), strikePaise: null, breaks, minQty: s.min_qty, maxQty: s.max_qty, stepQty: s.step_qty };
         const facts = await this.variantFacts(client, line.variantId, line.packId);
         const problems = [...breakProblems(line.pricePaise, breaks), ...this.mrpProblems(facts, rule.includes_gst, [line.pricePaise, ...breaks.map((b) => b.pricePaise)])];
         if (problems.length) { skipped.push(`${facts.itemName} ${facts.variantName}: ${problems.join(' ')}`); continue; }
-        if (existing && rule.target_status === 'active' && Math.abs(line.pricePaise - Number(existing.price_paise)) * 10000 > Number(existing.price_paise) * maxBp) bigChange = true;
+        if (existing && rule.target_status === 'active' && largestChangeBp({ pricePaise: Number(existing.price_paise), breaks: existing.breaks as Break[], minQty: existing.min_qty }, line) > maxBp) bigChange = true;
         lines.push(line);
       }
       if (bigChange) {
@@ -384,6 +396,7 @@ export class PricingService implements OnModuleInit {
     if (!open) blocked.push(`${buyer.buyerType[0].toUpperCase()}${buyer.buyerType.slice(1)} buyers are not switched on at this place (setting buyers.${buyer.buyerType}_enabled).`);
     const availability = await this.catalogue.availability(facts.itemId, input.nodeId, buyer.buyerType);
     if (!availability.available) blocked.push(...availability.reasons);
+    if (facts.retired) blocked.push(facts.retired);
 
     // 1. An accepted, still valid quote for this buyer.
     const owner = buyer.organisation ? { sql: 'q.organisation_id = $2', value: buyer.organisation.id } : input.personId ? { sql: 'q.person_id = $2 and q.organisation_id is null', value: input.personId } : null;
@@ -457,15 +470,18 @@ export class PricingService implements OnModuleInit {
     if (filter.status) { params.push(filter.status); where.push(`q.status = $${params.length}`); }
     if (filter.organisationId) { params.push(filter.organisationId); where.push(`q.organisation_id = $${params.length}`); }
     const { rows } = await this.db.pool.query(
-      `select ${QUOTE}, (select coalesce(sum(ql.price_paise * ql.quantity), 0)::bigint from pricing.quote_lines ql where ql.quote_id = q.id and ql.option in ('single', 'good')) as "totalPaise"
-         from ${QUOTE_FROM} ${where.length ? 'where ' + where.join(' and ') : ''} order by q.created_at desc limit 500`, params);
-    return { data: rows.map((r) => ({ ...r, totalPaise: Number(r.totalPaise) })) };
+      `select ${QUOTE}, n.path as "nodePath", (select coalesce(sum(ql.price_paise * ql.quantity), 0)::bigint from pricing.quote_lines ql where ql.quote_id = q.id and ql.option in ('single', 'good')) as "totalPaise"
+         from ${QUOTE_FROM} ${where.length ? 'where ' + where.join(' and ') : ''} order by q.created_at desc limit 2000`, params);
+    // Quotes hold a buyer's negotiated prices: each caller sees only quotes for places in their scope.
+    return { data: rows.filter((r) => this.access.can(actor, 'pricing:read', { path: r.nodePath ?? [] })).slice(0, 500).map(({ nodePath: _p, ...r }) => ({ ...r, totalPaise: Number(r.totalPaise) })) };
   }
 
   async getQuote(actor: Actor, id: string, db: Db = this.db.pool) {
     this.requireRead(actor);
-    const quote = (await db.query(`select ${QUOTE} from ${QUOTE_FROM} where q.id = $1`, [id])).rows[0];
-    if (!quote) throw notFound('Quote');
+    const row = (await db.query(`select ${QUOTE}, n.path as "nodePath" from ${QUOTE_FROM} where q.id = $1`, [id])).rows[0];
+    if (!row) throw notFound('Quote');
+    const { nodePath, ...quote } = row;
+    if (!this.access.can(actor, 'pricing:read', { path: nodePath ?? [] })) throw forbidden();
     const lines = (await db.query(
       `select ql.id, ql.option, ql.variant_id as "variantId", ql.pack_id as "packId", ql.description, ql.quantity, ql.list_price_paise as "listPricePaise", ql.price_paise as "pricePaise",
               ql.includes_gst as "includesGst", ql.gst_rate_bp as "gstRateBp", ql.sort_order as "sortOrder"
@@ -595,6 +611,21 @@ export class PricingService implements OnModuleInit {
     if (cancelApproval) await this.approvals.cancel(actor, meta, cancelApproval).catch(() => undefined);
     return this.getQuote(actor, id);
   }
+}
+
+/**
+ * The largest change, in basis points, of the unit price a buyer would pay at any quantity: the base price and every
+ * volume break of the old and the new line, so a new deep break cannot slip past the change limit.
+ */
+function largestChangeBp(old: { pricePaise: number; breaks: Break[]; minQty: number }, next: { pricePaise: number; breaks: Break[]; minQty: number }): number {
+  const quantities = new Set([1, old.minQty, next.minQty, ...old.breaks.map((b) => b.minQty), ...next.breaks.map((b) => b.minQty)]);
+  let largest = 0;
+  for (const q of quantities) {
+    const before = unitPrice(old.pricePaise, old.breaks, q).pricePaise;
+    const after = unitPrice(next.pricePaise, next.breaks, q).pricePaise;
+    largest = Math.max(largest, Math.ceil((Math.abs(after - before) * 10000) / before));
+  }
+  return largest;
 }
 
 const TARGET_TEXT: Record<TargetType, string> = {
