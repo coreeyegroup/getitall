@@ -2,7 +2,7 @@
 # GETITALL platform deploy (AGENTS.md section 5). Run through `bash ./getitall platform update`, never directly.
 #
 # Why it exists: the owner updates the server with one command, and a bad release must never stay live.
-# Purpose: build an immutable release of one main revision under /opt/getitall-platform/releases/<revision>;
+# Purpose: build an immutable release (API, worker and the static console) of one main revision under /opt/getitall-platform/releases/<revision>;
 #   back up and migrate the database when one is configured; switch the `current` link; restart the API and worker;
 #   keep the release only if /health reports that exact revision and the worker is running, otherwise restore the
 #   previous release automatically.
@@ -108,11 +108,14 @@ if [[ ! -d "$release" ]]; then
   printf '%s\n' "$revision" > "$stage/REVISION"
   (
     cd "$stage"
-    export PATH="$runtime/bin:$PATH" npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
+    export PATH="$runtime/bin:$PATH" npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false NEXT_TELEMETRY_DISABLED=1
     npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
     npm run --silent build
     npm prune --omit=dev --ignore-scripts --loglevel=error
+    rm -rf apps/console/.next
   )
+  # 0.20.0: the API serves the built console at /console; a release without it is incomplete.
+  [[ -f "$stage/apps/console/out/index.html" ]] || die 'the console build is missing (apps/console/out).'
   install -d -m 0755 "$stage/bin"
   for app in api worker; do
     printf '#!/bin/bash\nexport GETITALL_RELEASE_DIR=%q\nexec %q %q\n' "$release" "$runtime/bin/node" "$release/apps/$app/dist/main.js" > "$stage/bin/$app"

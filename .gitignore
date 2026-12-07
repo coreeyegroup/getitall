@@ -12,3 +12,6 @@
 /packages/*/dist/
 *.tsbuildinfo
 .env
+/apps/console/out/
+/apps/console/.next/
+/apps/console/next-env.d.ts

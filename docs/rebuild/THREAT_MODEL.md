@@ -39,6 +39,7 @@ KYC); provider webhooks → API; staff console; deploy (owner's SSH → `./getit
 | T15 | Supply chain | Malicious npm package or install script | Lockfile with `npm ci`, install scripts off, Dependabot or similar alerts, review of new dependencies | 0 (done) / 1 | CI `npm ci --ignore-scripts` |
 | T16 | Supply chain | Tampered Node.js download on the server | Pinned version with SHA-256 checksum check | 0 (done) | `scripts/deploy.sh` |
 | T17 | Operations | Bad release takes the site down | Health check of the exact revision, automatic rollback, one-command manual rollback, backup before migration | 0 (done) | Deploy and rollback drill |
+| T19 | Tampering | Another website makes a signed-in admin's browser change data (CSRF), or injected script steals the session | Console session in an HttpOnly, SameSite=Strict cookie limited to `/api/v1`; changes with the cookie need the `X-GetItAll-Client` header; strict Content-Security-Policy (same origin only, no framing) | 1 (done) | `platform.spec.ts` cookie test; `health.spec.ts` CSP test; browser test fails on CSP violations |
 | T18 | Operations | Database lost | Nightly and pre-deploy backups, WAL archiving off server (Phase 1), restore drill each phase | 0 / 1 | Restore drill log |
 
 ## Done in Phase 0

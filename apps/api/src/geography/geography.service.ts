@@ -130,6 +130,17 @@ export class GeographyService {
     });
   }
 
+  /** Areas a centre serves, with their limits (the centre must be readable by the caller). */
+  async centreAreas(actor: Actor, centreId: string) {
+    await this.access.require(actor, 'geography:read', centreId);
+    const { rows } = await this.db.pool.query(
+      `select l.area_id as "areaId", n.name as "areaName", n.code as "areaCode", l.max_distance_m as "maxDistanceM", l.max_minutes as "maxMinutes"
+         from geography.centre_service_areas l join geography.nodes n on n.id = l.area_id where l.centre_id = $1 order by n.name`,
+      [centreId],
+    );
+    return { data: rows };
+  }
+
   async linkCentreToArea(actor: Actor, meta: RequestMeta, centreId: string, areaId: string, limits: { maxDistanceM?: number; maxMinutes?: number }) {
     return this.db.tx(async (client) => {
       const nodes = (await client.query(`select id, level from geography.nodes where id = any($1::uuid[])`, [[centreId, areaId]])).rows;

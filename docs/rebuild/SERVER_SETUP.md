@@ -89,16 +89,25 @@ package to install (`postgresql-client-<major>`).
 bash ./getitall platform admin bootstrap-owner "Your Full Name" 9876543210
 ```
 
-Then log in through the API (the console screens arrive in the next release):
+Then open the console (0.20.0). The API listens only on the server itself, so until a domain is set up (section 7)
+reach it through an SSH tunnel from your own computer:
 
 ```bash
-bash ./getitall platform admin login-code 9876543210     # until an SMS provider is connected (section 4b)
-curl -s -X POST http://127.0.0.1:18990/api/v1/auth/otp/verify -H 'content-type: application/json' -d '{"phone":"9876543210","code":"123456"}'
+ssh -L 18990:127.0.0.1:18990 coreeye@core-node      # keep this window open
+# then browse to http://localhost:18990/console/
 ```
 
-The answer holds a `token`. Staff then set up an authenticator app once (`POST /api/v1/auth/mfa/enrol` gives the
-`otpauth://` link to add in Google or Microsoft Authenticator; `POST /api/v1/auth/mfa/verify` with its 6-digit code)
-and confirm a code at every login. Other server-only commands:
+Enter your mobile number and press **Send code**. Until an SMS provider is connected (section 4b), get the code on
+the server and type it in within 5 minutes:
+
+```bash
+bash ./getitall platform admin login-code 9876543210
+```
+
+The first time, the console shows a QR code: scan it with an authenticator app (Google Authenticator, Microsoft
+Authenticator, 1Password) and enter the 6 digits it shows; afterwards enter a fresh 6-digit code at every login.
+The same steps work through the API for other clients (`POST /api/v1/auth/otp/verify`, `/auth/mfa/enrol`,
+`/auth/mfa/verify`). Other server-only commands:
 
 ```bash
 bash ./getitall platform admin staff                               # who holds which role
@@ -107,7 +116,8 @@ bash ./getitall platform admin reset-mfa 9876543210                # lost authen
 ```
 
 A second person is needed for every grant, role-permission change and risky setting (maker-checker). Add your
-second administrator with `admin grant` once; afterwards grants go through the approval endpoints.
+second administrator once: in the console under **People and access › Add person**, then on the server
+`bash ./getitall platform admin grant THEIR_NUMBER platform_admin`. Afterwards grants go through **Approvals**.
 
 ## 4b. Text messages (login codes)
 
@@ -160,6 +170,9 @@ Continuous archiving off the server (pgBackRest or WAL to S3-compatible storage 
 
 ## 7. Publish through HTTPS (when a domain is ready)
 
+The console is served by the API at `/console`, so one domain serves both (`https://DOMAIN/console/`). Over HTTPS
+the login cookie is also marked Secure.
+
 ```bash
 sudo apt install -y caddy
 # Copy infra/caddy/Caddyfile into /etc/caddy/Caddyfile (or add its block), replace api.example.com with the domain
@@ -173,6 +186,10 @@ Staging is a second server (recommended) set up with the same commands and `GETI
 `platform.env`, its own database and domain. Releases go to staging first, then production.
 
 ## 9. Troubleshooting
+
+After editing `/etc/getitall-platform/platform.env` (for example a new database password), reload it with
+`bash ./getitall platform restart`. `bash ./getitall platform status` shows the health answer even when it is 503,
+for example `"checks":{"database":"error"}` when the password in `DATABASE_URL` no longer matches.
 
 ```bash
 journalctl -u getitall-api -u getitall-worker -n 100 --no-pager

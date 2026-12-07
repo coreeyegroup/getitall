@@ -13,13 +13,21 @@ case "${1:-}" in
       admin)
         sudo test -x /opt/getitall-platform/current/bin/admin || { echo 'Run bash ./getitall platform update first.' >&2; exit 1; }
         exec sudo /opt/getitall-platform/current/bin/admin "${@:3}" ;;
+      restart)
+        # After editing /etc/getitall-platform/platform.env (for example a new database password): reload it.
+        [[ $# == 2 ]] || exit 2
+        sudo systemctl restart getitall-api.service getitall-worker.service
+        sleep 3
+        exec bash "$0" platform status ;;
       status)
-        systemctl is-active getitall-api.service getitall-worker.service || true
+        printf 'api: %s  worker: %s\n' "$(systemctl is-active getitall-api.service || true)" "$(systemctl is-active getitall-worker.service || true)"
         port="$(sudo sed -n 's/^PORT=//p' /etc/getitall-platform/platform.env 2>/dev/null || true)"
-        curl --noproxy '*' -fsS "http://127.0.0.1:${port:-18990}/health" && echo
+        # Show the health answer even when it is 503, so the reason (for example "database":"error") is visible.
+        curl --noproxy '*' -sS --max-time 5 -w '  (HTTP %{http_code})\n' "http://127.0.0.1:${port:-18990}/health" || echo 'health: no answer (is the API running?)'
+        printf 'console: http://127.0.0.1:%s/console/ (from your computer: ssh -L %s:127.0.0.1:%s USER@SERVER)\n' "${port:-18990}" "${port:-18990}" "${port:-18990}"
         tail -n 5 /opt/getitall-platform/history.log 2>/dev/null || true
         exit ;;
-      *) printf 'Usage: bash ./getitall platform install|update|rollback [REVISION]|status\n' >&2; exit 2 ;;
+      *) printf 'Usage: bash ./getitall platform install|update|restart|rollback [REVISION]|status|admin ...\n' >&2; exit 2 ;;
     esac ;;
   account)
     shift

@@ -1,0 +1,19 @@
+{
+  "name": "@getitall/console",
+  "version": "0.20.0",
+  "private": true,
+  "description": "Core Eye console: static Next.js export served by the API at /console.",
+  "scripts": {
+    "build": "next build",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "next": "^16.5.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

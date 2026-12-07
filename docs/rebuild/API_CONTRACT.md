@@ -27,25 +27,29 @@ with each module and the typed client in `packages/api-client` is generated from
 | Webhooks out (Option, Phase 8) | Signed, retried with back-off, event catalogue versioned like the API |
 | Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` from the API; HTTPS and HSTS at Caddy |
 
-## Endpoints that exist now (0.19.0)
+## Endpoints that exist now (0.20.0)
 
 All under `/api/v1` except `/health`. Every route needs `Authorization: Bearer <token>` except the three marked
-*public*. Staff must also pass the authenticator step (`mfa_required` otherwise) except on routes marked *pre-MFA*.
+*public*. The console (served at `/console`, same origin) instead logs in with `"session": "cookie"`: the API sets
+an HttpOnly, SameSite=Strict cookie `getitall_session` (path `/api/v1`) and returns no token; requests that change
+data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). A Bearer header always wins. Staff must also pass the authenticator step (`mfa_required` otherwise) except on routes marked *pre-MFA*.
 
 | Method and path | Permission | What it does |
 |---|---|---|
 | `GET /health` | public | Release, environment, database check |
 | `POST /auth/otp/request` | public | Send a 6-digit login code to `phone` (same answer for every number) |
-| `POST /auth/otp/verify` | public | `phone` + `code` → `token`, `expiresAt`, `person`, `mfa { required, enrolled }` |
+| `POST /auth/otp/verify` | public | `phone` + `code` (+ optional `session: "cookie"`) → `token` (not with the cookie), `expiresAt`, `person`, `mfa { required, enrolled }` |
 | `GET /auth/me` · `POST /auth/logout` | pre-MFA | Who I am, my role assignments and permissions · end this session |
 | `POST /auth/mfa/enrol` · `POST /auth/mfa/verify` | pre-MFA | Authenticator secret and `otpauth://` URI · confirm a 6-digit authenticator code |
 | `GET /geography/nodes` · `GET /geography/nodes/{id}` | `geography:read` | Tree in scope (filters `parentId`, `level`, `status`, `q`) |
 | `POST /geography/nodes` · `PATCH /geography/nodes/{id}` | `geography:manage` at the parent / node | Create a state, city, area or centre; change name, status, pincodes, polygon (send `version`) |
 | `PUT /geography/centres/{centreId}/areas/{areaId}` | `geography:manage` | A centre serves an area, with distance and time limits |
+| `GET /geography/centres/{centreId}/areas` | `geography:read` at the centre | Areas a centre serves, with limits |
 | `GET /geography/resolve?pincode=` or `?lat=&lng=` | any login | The one area for a location |
 | `GET /identity/people` · `GET /identity/people/{id}` | `identity:people:read` | People in scope (phones masked for scoped readers) |
 | `POST /identity/people` · `PATCH /identity/people/{id}` | `identity:people:manage` | Add, rename, disable (ends their sessions) |
 | `POST /identity/people/{id}/mfa-reset` | `identity:people:manage` | Remove a lost authenticator |
+| `GET /identity/permissions` | any login | The permission catalogue (key, description, read-only, scoped) |
 | `GET/POST /identity/departments` · `PATCH /identity/departments/{id}` | `identity:roles:read` / `manage` | Departments |
 | `GET/POST /identity/roles` · `PUT /identity/roles/{id}/permissions` | `identity:roles:read` / `manage` | Roles; permission changes go to approval |
 | `POST /identity/assignments` | `identity:assignments:manage` in scope | Request a role for a person in a scope (approval; never beyond your own access) |

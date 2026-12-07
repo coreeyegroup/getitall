@@ -4,6 +4,33 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.20.0] · 2026-12-07 · Agent: Claude
+- Build Phase 1 complete in code: the Core Eye console (`apps/console`, Next.js 16, React 19) served by the API at
+  `/console` (DEC-30, MW-12). The exit gate now passes by clicking. Status: `docs/rebuild/PHASE1.md`.
+  - **Login:** mobile number → login code → authenticator app (QR set-up the first time, then a code every login).
+    Until an SMS provider is chosen, codes come from `bash ./getitall platform admin login-code PHONE`.
+  - **Screens:** home (my access, waiting approvals), places (tree, add state/city/area/centre, edit status,
+    pincodes, polygons, centre service areas, "which area serves this pincode"), people and access (add, edit,
+    disable, reset authenticator, request and revoke roles by place), departments and roles (permission changes go
+    to approval), settings centre (any place, where each value comes from, schedule, reset, history), approvals
+    inbox (the maker can only cancel), audit log (filters, older pages), global search.
+  - **Security:** the session is an HttpOnly, SameSite=Strict cookie that page scripts cannot read; changes with
+    it need the console header (CSRF); strict Content-Security-Policy. New threat T19. Apps keep Bearer tokens.
+  - **API additions:** `session: "cookie"` on `/auth/otp/verify`, `GET /identity/permissions`,
+    `GET /geography/centres/{id}/areas`.
+- Server: `bash ./getitall platform restart` reloads `platform.env` (for example after a database password change);
+  `platform status` now shows the health answer even on 503, so the reason is visible, and how to open the console.
+  The deploy builds the console and refuses a release without it.
+- Tests: 35 API tests (new: cookie session and CSRF, console serving and CSP, permission catalogue, centre areas);
+  smoke test checks the console is served; new Playwright browser test `scripts/browser.mjs` runs the Phase 1 gate
+  end to end in Chromium with two admins (log in with authenticator, add state, city and area, check a pincode,
+  add people, request a role, second admin approves it and a risky setting, audit and search), failing on any
+  browser console or CSP error; CI runs it and keeps screenshots.
+- Phase 0 status refreshed (deployed on core-node; first design tokens in the console stylesheet).
+- Not verified: the deploy on core-node itself (owner runs the update below); the console on a phone-sized screen
+  beyond a CSS check.
+- Next: Phase 2 (catalogue and partners), after the commerce-engine trial of ADR 0001.
+
 ## [0.19.1] · 2026-12-07 · Agent: Claude
 - Fix: the pre-migration backup on core-node failed with "pg_dump version 14.25 … server version 18.7 … aborting",
   because Ubuntu's wrapper picked the older client, so 0.19.0's migrations never ran. The deploy now asks the
