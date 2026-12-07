@@ -4,7 +4,7 @@
  * Why it exists: every business module (identity, geography, settings, catalogue, orders, ...) plugs in here, so
  *   the whole platform runs as one process with one deploy, while each module keeps its own boundary.
  * Purpose: provide the validated settings, the release info and (when configured) the PostgreSQL pool to every
- *   module; register the platform-core services and controllers (Phase 1) and the catalogue (Phase 2), the global login guard and the
+ *   module; register the platform-core services and controllers (Phase 1) the catalogue, accounts and pricing (Phase 2), the global login guard and the
  *   problem-details error filter; close the pool on shutdown.
  * Must never: hold business rules, or create a second database pool per module.
  * Dependencies: @nestjs/common, @getitall/env, @getitall/db. Consumers: main.ts, tests.
@@ -30,6 +30,10 @@ import { SearchService } from './search/search.service';
 import { SettingsService } from './settings/settings.service';
 import { CatalogueController } from './catalogue/catalogue.controller';
 import { CatalogueService } from './catalogue/catalogue.service';
+import { AccountsController } from './accounts/accounts.controller';
+import { AccountsService } from './accounts/accounts.service';
+import { PricingController } from './pricing/pricing.controller';
+import { PricingService } from './pricing/pricing.service';
 import {
   ApprovalsController, AuditController, AuthController, GeographyController, IdentityController, SearchController, SettingsController,
 } from './platform.controllers';
@@ -41,10 +45,10 @@ export class AppModule implements OnApplicationShutdown {
   static forRoot(env: RuntimeEnv, release: ReleaseInfo): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController],
+      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController, AccountsController, PricingController],
       providers: [
         DbService, AccessService, AuditService, ApprovalsService, GeographyService, SettingsService, IdentityService,
-        MessagingService, AuthService, SearchService, CatalogueService,
+        MessagingService, AuthService, SearchService, CatalogueService, AccountsService, PricingService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: ProblemFilter },
         { provide: RUNTIME_ENV, useValue: env },

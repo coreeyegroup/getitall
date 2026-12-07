@@ -63,6 +63,16 @@ rate in basis points, packaged-goods flag, return days, buyer types, seller docu
 `variants` (MRP in paise, net quantity, barcode, dimensions, duration for service options), `packs` (units, buyer
 types, minimum, maximum and step quantities), `addons`, and `availability` (append-only switches by subject and
 place: on, off, inherit, buyer types, dates). The earlier plan below remains the direction for offers (0.24.0).
+
+### accounts and pricing (built in 0.23.0, migration 005)
+- `accounts.organisations` (business or institution; type; legal name; PAN; the place that looks after it; status
+  pending, active, suspended, closed; verification by a second person; payment terms and buying rules as JSON,
+  recorded only), `sites` (address, pincode and area, GSTIN, billing or delivery), `members` (person, role, sites),
+  `agreements`, `buyer_groups` and `group_members` (people or accounts).
+- `pricing.price_lists` (target everyone, a buyer type, a group or one account; place; seller: GETITALL now,
+  partners from 0.24.0; GST included or not; validity; draft, active, retired), `price_lines` (variant, optional
+  pack, price and struck-through price in paise, volume breaks, quantity rules, set by hand or by a rule),
+  `price_rules`, `price_history` (append-only), `quotes` and `quote_lines` (options single or good, better, best).
 - `category` (tree; type product or service), `attribute`, `category_attribute`.
 - `product` → `sku` (variant, GTIN, HSN code, tax class, dimensions); `service_package` (duration, checklist, skill
   required, SAC code) → `add_on`; `bundle`; `media`.

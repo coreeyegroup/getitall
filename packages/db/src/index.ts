@@ -156,7 +156,7 @@ export function shellExports(vars: Record<string, string>): string {
   return Object.entries(vars).map(([name, value]) => `export ${name}='${value.replace(/'/g, `'\\''`)}'`).join('\n');
 }
 
-export const MODULE_SCHEMAS = ['audit', 'geography', 'identity', 'approvals', 'settings', 'notifications', 'catalogue'] as const;
+export const MODULE_SCHEMAS = ['audit', 'geography', 'identity', 'approvals', 'settings', 'notifications', 'catalogue', 'accounts', 'pricing'] as const;
 
 export async function resetTestDatabase(pool: Pool): Promise<void> {
   const { rows } = await pool.query<{ db: string }>('select current_database() as db');

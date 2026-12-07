@@ -64,7 +64,7 @@ async function newPage() {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
-  page.on('console', (m) => { if (m.type() === 'error' && !/status of 40[134]/.test(m.text())) problems.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/status of 40[0134]/.test(m.text())) problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.message));
   return page;
 }
@@ -259,6 +259,59 @@ try {
   await owner.getByText('Offered here to retail, business, institution buyers.').waitFor();
   await shot(owner, 'catalogue-explain');
 
+  // Pricing: a retail list for everyone with GST included, one price, active; then "Why this price?" for an area.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Price lists' }).click();
+  await owner.getByRole('button', { name: 'New price list' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Name', { exact: true }).fill('Retail');
+  await dialog.getByRole('button', { name: 'Create price list' }).click();
+  await owner.getByRole('heading', { name: 'Retail', exact: true }).waitFor();
+  await owner.getByRole('button', { name: 'Add price' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Listing').fill('Mixer grinder 750 W');
+  await dialog.getByLabel('Variant').locator('option', { hasText: '750 W, white' }).waitFor({ state: 'attached' });
+  await dialog.getByLabel('Variant').selectOption({ label: '750 W, white (MRP ₹4,999.50)' });
+  await dialog.getByLabel(/^Price \(₹/).fill('5,200');
+  await dialog.getByRole('button', { name: 'Save price' }).click();
+  await dialog.getByText('above the MRP').waitFor();
+  await dialog.getByLabel(/^Price \(₹/).fill('4,499');
+  await dialog.getByRole('button', { name: 'Save price' }).click();
+  await owner.getByText('Price saved.').waitFor();
+  await owner.getByRole('button', { name: 'Make active' }).click();
+  await owner.locator('.card').filter({ has: owner.getByRole('heading', { name: 'Retail', exact: true }) }).getByText('active', { exact: true }).waitFor();
+  await shot(owner, 'pricing-list');
+  await owner.getByRole('navigation').getByRole('link', { name: 'Why this price?' }).click();
+  await owner.getByLabel('Listing').fill('Mixer grinder 750 W');
+  await owner.getByLabel('Variant').locator('option', { hasText: '750 W, white' }).waitFor({ state: 'attached' });
+  await owner.getByLabel('Variant').selectOption({ label: '750 W, white (MRP ₹4,999.50)' });
+  await owner.getByLabel('Place').selectOption({ label: 'Karnataka › Bengaluru › HSR Layout (area)' });
+  await owner.getByText('Price list "Retail" wins').waitFor();
+  check((await owner.locator('dl.facts').first().textContent()).includes('₹4,499 with GST'), 'the price with GST is shown');
+  await shot(owner, 'pricing-why');
+
+  // Accounts: a business account with a GSTIN site, sent for verification by a second person.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Business and institution accounts' }).click();
+  await owner.getByRole('button', { name: 'New account' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Legal name').fill('Sri Lakshmi Stores');
+  await dialog.getByLabel('Looked after by').selectOption({ label: 'India › Karnataka › Bengaluru (city)' });
+  await dialog.getByRole('button', { name: 'Create account' }).click();
+  await owner.getByRole('heading', { name: 'Sri Lakshmi Stores', exact: true }).waitFor();
+  await owner.getByRole('button', { name: 'Add site' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Site name').fill('Shop');
+  await dialog.getByLabel('Address').fill('12 Main Road, HSR Layout');
+  await dialog.getByLabel('Pincode').fill('560102');
+  await dialog.getByLabel(/^GSTIN/).fill('29ABCDE1234F1ZW');
+  await dialog.getByRole('button', { name: 'Add site' }).click();
+  await owner.getByText('Site added.').waitFor();
+  await owner.getByRole('button', { name: 'Ask to verify and activate' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('What was checked').fill('GSTIN certificate seen');
+  await dialog.getByRole('button', { name: 'Send for verification' }).click();
+  await owner.getByText('Sent for verification').waitFor();
+  await shot(owner, 'accounts');
+
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
   await logIn(lead, 'city.lead', 'first passphrase 0002', 'City Lead', 'my own passphrase 0002');
@@ -276,7 +329,7 @@ try {
   await owner.waitForURL('**/console/login/');
 
   if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
-  console.log(`browser OK: owner and a second admin ran the Phase 1 gate and the catalogue flow in the console on port ${port}`);
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing and accounts flows in the console on port ${port}`);
 } catch (error) {
   console.error('✗ ' + (error.stack ?? error));
   if (problems.length) console.error(problems.join('\n'));

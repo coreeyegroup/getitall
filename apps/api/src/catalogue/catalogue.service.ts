@@ -71,7 +71,8 @@ export class CatalogueService implements OnModuleInit {
     });
   }
 
-  private requireRead(actor: Actor) { if (!this.access.can(actor, 'catalogue:read', PLATFORM)) throw forbidden(); }
+  // Reading the catalogue is not tied to a place: anyone who may read it anywhere sees the whole catalogue.
+  private requireRead(actor: Actor) { if (!this.access.holdsAnywhere(actor, 'catalogue:read')) throw forbidden(); }
   private requireManage(actor: Actor) { if (!this.access.can(actor, 'catalogue:manage', PLATFORM)) throw forbidden(); }
 
   // ── categories ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -532,6 +533,11 @@ export class CatalogueService implements OnModuleInit {
   /** Whether an item may be offered at a place, for a buyer type, and every reason behind the answer. */
   async explain(actor: Actor, itemId: string, nodeId: string, buyerType?: BuyerType) {
     this.requireRead(actor);
+    return this.availability(itemId, nodeId, buyerType);
+  }
+
+  /** The availability answer without a permission check, for other modules that already checked theirs (pricing). */
+  async availability(itemId: string, nodeId: string, buyerType?: BuyerType) {
     const target = await this.access.target(nodeId);
     const item = (await this.db.pool.query(`select i.id, i.name, i.status, i.kind, c.path, c.buyer_types from catalogue.items i join catalogue.categories c on c.id = i.category_id where i.id = $1`, [itemId])).rows[0];
     if (!item) throw notFound('Item');
@@ -561,7 +567,7 @@ export class CatalogueService implements OnModuleInit {
 
   /** Items and categories matching a search, for the console's global search. */
   async search(actor: Actor, q: string) {
-    if (!this.access.can(actor, 'catalogue:read', PLATFORM)) return [];
+    if (!this.access.holdsAnywhere(actor, 'catalogue:read')) return [];
     const { rows } = await this.db.pool.query(
       `select i.id, i.kind, i.code, i.name, i.status from catalogue.items i where i.name ilike $1 or i.code ilike $1 order by i.name limit 8`,
       [`%${q.replace(/[%_]/g, '')}%`],

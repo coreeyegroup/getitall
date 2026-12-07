@@ -6,6 +6,12 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## New platform, Phase 2 pricing and buyers (0.23.0)
+
+Price lists for retail, business, institutional and contract buyers by place, volume breaks, rules, quotes and a
+"why this price" answer; business and institution accounts with sites, GSTINs, people and agreements. Status:
+[PHASE2.md](docs/rebuild/PHASE2.md).
+
 ## New platform, Phase 2 catalogue (0.22.0)
 
 Products and services in one category tree, listings with draft and review, variants and packs, service options and

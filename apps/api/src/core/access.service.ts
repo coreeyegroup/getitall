@@ -9,7 +9,7 @@
  * Dependencies: core/db, @getitall/permissions. Consumers: auth guard, every service.
  */
 import { Injectable } from '@nestjs/common';
-import { allows, PLATFORM, type Assignment, type Level, type Target } from '@getitall/permissions';
+import { allows, PLATFORM, scopesFor, type Assignment, type Level, type Target } from '@getitall/permissions';
 import type { Actor } from './actor';
 import { DbService, type Db } from './db.service';
 import { forbidden, notFound } from './errors';
@@ -48,5 +48,10 @@ export class AccessService {
 
   can(actor: Actor, permission: string, target: Target): boolean {
     return allows(actor.assignments, permission, target);
+  }
+
+  /** Holds the permission somewhere (any place), for platform-wide reference data such as the catalogue and price lists. */
+  holdsAnywhere(actor: Actor, permission: string): boolean {
+    return scopesFor(actor.assignments, permission).length > 0;
   }
 }
