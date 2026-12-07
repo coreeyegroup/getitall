@@ -9,7 +9,8 @@
 # Must never: touch the 0.16 build (/opt/getitall/current, getitall.service, port 18981), roll the database back,
 #   print secrets, or leave a release live that failed its health check.
 # Usage: sudo bash scripts/deploy.sh <checkout> <40-character revision>
-# Dependencies: Ubuntu 22.04/24.04/26.04 with systemd, git, curl, tar, xz; pg_dump when DATABASE_URL is set; npm
+# Dependencies: Ubuntu 22.04/24.04/26.04 with systemd, git, curl, tar, xz; when DATABASE_URL is set, the PostgreSQL
+#   client of the server's major version (/usr/lib/postgresql/<major>/bin/pg_dump, package postgresql-client-<major>); npm
 #   registry access while building. Consumers: ./getitall platform update.
 set -euo pipefail
 
@@ -51,7 +52,7 @@ GETITALL_ENV=production
 HOST=127.0.0.1
 PORT=18990
 LOG_LEVEL=info
-# DATABASE_URL=postgresql://getitall:PASSWORD@127.0.0.1:5432/getitall
+# DATABASE_URL=postgresql://getitall:PASSWORD@127.0.0.1:5435/getitall
 # DATABASE_REQUIRED=auto
 ENV
   umask 022
@@ -129,11 +130,16 @@ fi
 version="$(cat "$release/VERSION")"
 
 if [[ -n "${DATABASE_URL:-}" ]]; then
-  command -v pg_dump >/dev/null || die 'DATABASE_URL is set but pg_dump is missing: sudo apt install postgresql-client.'
+  # pg_dump refuses a newer server, and Ubuntu's wrapper may pick an older installed version, so use the client
+  # of exactly the server's major version.
+  major="$("$release/bin/db" server-major)" || die 'cannot reach the database in DATABASE_URL; nothing was changed.'
+  [[ "$major" =~ ^[0-9]+$ ]] || die "unexpected PostgreSQL version answer: $major"
+  pg_dump="/usr/lib/postgresql/$major/bin/pg_dump"
+  [[ -x "$pg_dump" ]] || die "the database runs PostgreSQL $major but $pg_dump is missing: sudo apt install postgresql-client-$major"
   install -d -m 0700 "$backups"
   dump="$backups/$(date -u +%Y%m%dT%H%M%SZ)-before-$version.dump"
   echo "Backing up the database to $dump ..."
-  pg_dump --format=custom --no-owner --file="$dump" "$DATABASE_URL" || die 'database backup failed; nothing was changed.'
+  "$pg_dump" --format=custom --no-owner --file="$dump" "$DATABASE_URL" || die 'database backup failed; nothing was changed.'
   ls -1t "$backups"/*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f --
   echo 'Applying migrations ...'
   "$release/bin/db" migrate || die "migrations failed; the running release is unchanged. Backup: $dump"

@@ -33,8 +33,11 @@ async function main(args: string[]): Promise<number> {
   const [command, ...rest] = args;
   if (!command || command === 'help' || command === '--help') { console.log(USAGE); return command ? 0 : 2; }
   const app = await NestFactory.createApplicationContext(AppModule.forRoot(loadEnv(), loadRelease()), { logger: ['error'] });
+  // Every branch awaits its work: returning a bare promise would let `finally` close the pool underneath it.
   try {
     const db = app.get(DbService);
+    const ready = (await db.pool.query(`select to_regclass('identity.persons') is not null as ok`)).rows[0].ok;
+    if (!ready) throw new Error('The database has no platform tables yet. Run "bash ./getitall platform update" first (it applies the migrations).');
     const identity = app.get(IdentityService);
     const audit = app.get(AuditService);
     const phoneOf = (raw: string | undefined) => {
@@ -47,7 +50,7 @@ async function main(args: string[]): Promise<number> {
       const [name, rawPhone] = rest;
       if (!name || rest.length !== 2) throw new Error(USAGE);
       const phone = phoneOf(rawPhone);
-      return db.tx(async (client) => {
+      return await db.tx(async (client) => {
         await client.query(`lock table identity.role_assignments in share row exclusive mode`);
         const owners = (await client.query(
           `select count(*)::int as n from identity.role_assignments a join identity.roles r on r.id = a.role_id where r.code = 'owner' and a.status = 'active'`,
@@ -66,7 +69,7 @@ async function main(args: string[]): Promise<number> {
       const [rawPhone, roleCode, nodeId] = rest;
       if (!roleCode || rest.length > 3) throw new Error(USAGE);
       const phone = phoneOf(rawPhone);
-      return db.tx(async (client) => {
+      return await db.tx(async (client) => {
         const person = (await client.query(`select id, name from identity.persons where phone = $1`, [phone])).rows[0];
         if (!person) throw new Error('No person with that phone number. Add them in the console first.');
         const role = (await client.query(`select id from identity.roles where code = $1 and status = 'active'`, [roleCode])).rows[0];
@@ -91,7 +94,7 @@ async function main(args: string[]): Promise<number> {
 
     if (command === 'reset-mfa') {
       const phone = phoneOf(rest[0]);
-      return db.tx(async (client) => {
+      return await db.tx(async (client) => {
         const person = (await client.query(`select id, name from identity.persons where phone = $1`, [phone])).rows[0];
         if (!person) throw new Error('No person with that phone number.');
         await client.query(`delete from identity.totp_factors where person_id = $1`, [person.id]);
@@ -114,7 +117,8 @@ async function main(args: string[]): Promise<number> {
   }
 }
 
+// exitCode, not exit(): output written to a pipe must be flushed before the process ends.
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
-  (error: Error) => { console.error(error.message); process.exit(1); },
+  (code) => { process.exitCode = code; },
+  (error: Error) => { console.error(error.message); process.exitCode = 1; },
 );

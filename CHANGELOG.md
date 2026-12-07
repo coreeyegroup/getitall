@@ -4,6 +4,21 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.19.1] · 2026-12-07 · Agent: Claude
+- Fix: the pre-migration backup on core-node failed with "pg_dump version 14.25 … server version 18.7 … aborting",
+  because Ubuntu's wrapper picked the older client, so 0.19.0's migrations never ran. The deploy now asks the
+  database for its major version (`bin/db server-major`) and uses `/usr/lib/postgresql/<major>/bin/pg_dump`,
+  stopping before any change with the package to install if that client is missing.
+- `platform admin` commands say "run bash ./getitall platform update first" instead of a stack trace when the
+  migrations have not run yet, and now await their transaction before closing (in 0.19.0 `bootstrap-owner`,
+  `grant` and `reset-mfa` could exit silently without doing anything, depending on timing); command output is
+  flushed before exit.
+- `docs/rebuild/SERVER_SETUP.md`: GETITALL's own PostgreSQL 18 cluster on port 5435 (`pg_createcluster`), PostGIS
+  extension, version-matched `pg_restore` in the restore drill.
+- Verified: new `server-major` test against PostgreSQL; the full suite twice in a row (32/32); the version pick against a local PostgreSQL 16 with only
+  `/usr/lib/postgresql/16/bin/pg_dump`; full suite, lint, types, smoke, both release checks.
+- Not verified: the deploy on core-node itself (owner runs the update below).
+
 ## [0.19.0] · 2026-12-07 · Agent: Claude
 - Build Phase 1, back end: the platform core runs on PostgreSQL (DEC-29, MW-11). Status per deliverable in
   `docs/rebuild/PHASE1.md`; endpoints in `docs/rebuild/API_CONTRACT.md`. The 0.16 build is unchanged.
