@@ -3,7 +3,7 @@
  *
  * Why it exists: services need the caller's identity, role assignments and session facts to check permission and to
  *   write the audit log; routes must declare when they are public or reachable before the second factor.
- * Purpose: Actor type; @Public(), @AllowPendingMfa() markers; @CurrentActor() and @RequestMeta() parameter decorators.
+ * Purpose: Actor type; @Public(), @AllowPendingMfa(), @AllowPasswordChange() markers; @CurrentActor() and @RequestMeta() parameter decorators.
  * Must never: be trusted from client input; only the guard sets it.
  * Dependencies: @nestjs/common, @getitall/permissions. Consumers: guard, controllers, services.
  */
@@ -19,6 +19,8 @@ export interface Actor {
   /** Holds any active Core Eye role assignment (staff); customers hold none. */
   readonly isStaff: boolean;
   readonly mfaVerified: boolean;
+  /** Someone else set this person's password: they must choose their own before doing anything else. */
+  readonly passwordChangeRequired?: boolean;
 }
 
 /** System actors (admin command line, deploy) write audit rows without a person. */
@@ -38,8 +40,11 @@ export interface RequestMeta {
 
 export const PUBLIC_ROUTE = 'getitall:public';
 export const PENDING_MFA_ROUTE = 'getitall:pending-mfa';
+export const PASSWORD_CHANGE_ROUTE = 'getitall:password-change';
 export const Public = () => SetMetadata(PUBLIC_ROUTE, true);
 export const AllowPendingMfa = () => SetMetadata(PENDING_MFA_ROUTE, true);
+/** Reachable (after the second factor) while the person must still replace a password someone else set. */
+export const AllowPasswordChange = () => SetMetadata(PASSWORD_CHANGE_ROUTE, true);
 
 export type ActorRequest = Request & { actor?: Actor };
 

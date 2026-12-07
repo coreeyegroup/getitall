@@ -36,6 +36,14 @@ export class Input {
     return trimmed;
   }
 
+  /** A password: required, kept exactly as typed (no trimming), at most `max` characters. */
+  secret(field: string, max: number): string {
+    const value = this.source[field];
+    if (typeof value !== 'string' || value === '') return this.fail(field, 'is required') as unknown as string;
+    if (value.length > max) return this.fail(field, `must be at most ${max} characters`) as unknown as string;
+    return value;
+  }
+
   required(field: string, options: { max?: number; pattern?: RegExp; patternHint?: string } = {}): string {
     return this.string(field, { ...options, required: true }) as string;
   }

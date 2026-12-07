@@ -23,6 +23,7 @@ KYC); provider webhooks → API; staff console; deploy (owner's SSH → `./getit
 | # | STRIDE | Threat | Control | Phase | Proof |
 |---|---|---|---|---|---|
 | T1 | Spoofing | Stolen customer OTP or SIM swap | OTP rate limits, short expiry, device binding, risk checks on new device + payout or address change | 1 | Tests for limits and expiry |
+| T20 | Spoofing | Password guessing or reuse of a leaked password against user IDs | scrypt hashes; lock per user ID after wrong passwords (settings); unknown IDs answer like wrong passwords; first passwords set by an administrator must be replaced; authenticator still required for staff | 1 (done, 0.21.0) | `platform.spec.ts` user ID test; `password.spec.ts` |
 | T2 | Spoofing | Staff account takeover | SSO with two-factor for every staff member; session timeout; new-device alerts | 1 | Login tests; access review |
 | T3 | Spoofing | Forged payment webhook marks an order paid | Signature check per adapter; amount and order matched against our record; event stored once by provider ID | 3 | Adapter contract tests with bad signatures |
 | T4 | Tampering | Price or quantity changed in the browser | Server recomputes every price, tax and total from its own data; client values ignored | 2–3 | Cart tests with tampered input |

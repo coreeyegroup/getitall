@@ -81,7 +81,7 @@ function AddPerson({ onDone }: { onDone: (person: Person) => void }) {
 function PersonCard({ id, onChanged }: { id: string; onChanged: () => void }) {
   const { me } = useConsole();
   const person = useLoad(() => api.get<PersonDetail>(`/identity/people/${id}`), [id]);
-  const [dialog, setDialog] = useState<'edit' | 'grant' | null>(null);
+  const [dialog, setDialog] = useState<'edit' | 'grant' | 'login' | null>(null);
   const action = useAction();
   const [notice, setNotice] = useState<string | null>(null);
   const p = person.data;
@@ -108,6 +108,7 @@ function PersonCard({ id, onChanged }: { id: string; onChanged: () => void }) {
         {canAssign && p.status === 'active' ? <button onClick={() => setDialog('grant')}>Give a role</button> : null}
       </div>
       <dl className="facts">
+        <dt>User ID</dt><dd className="mono">{p.loginId ?? '—'}</dd>
         <dt>Mobile</dt><dd className="mono">{p.phone}</dd>
         <dt>Email</dt><dd>{p.email ?? '—'}</dd>
         <dt>Status</dt><dd><Badge value={p.status} /></dd>
@@ -135,16 +136,38 @@ function PersonCard({ id, onChanged }: { id: string; onChanged: () => void }) {
           {p.status === 'active'
             ? <button className="danger" disabled={action.busy} onClick={() => window.confirm(`Disable ${p.name}? Their sessions end now.`) && setStatus('disabled')}>Disable</button>
             : <button className="secondary" disabled={action.busy} onClick={() => setStatus('active')}>Enable</button>}
+          {p.id !== me.person.id ? <button className="secondary" disabled={action.busy} onClick={() => setDialog('login')}>{p.loginId ? 'Reset password' : 'Set user ID'}</button> : null}
           <button className="secondary" disabled={action.busy} onClick={resetMfa}>Reset authenticator</button>
         </div>
       ) : null}
       <Dialog title={`Edit ${p.name}`} open={dialog === 'edit'} onClose={() => setDialog(null)}>
         <EditPerson person={p} onDone={() => { setDialog(null); refresh(); }} />
       </Dialog>
+      <Dialog title={p.loginId ? `Reset ${p.name}'s password` : `Set ${p.name}'s user ID`} open={dialog === 'login'} onClose={() => setDialog(null)}>
+        <SetLogin person={p} onDone={(message) => { setDialog(null); setNotice(message); refresh(); }} />
+      </Dialog>
       <Dialog title={`Give ${p.name} a role`} open={dialog === 'grant'} onClose={() => setDialog(null)}>
         <GrantRole person={p} onDone={(message) => { setDialog(null); setNotice(message); refresh(); }} />
       </Dialog>
     </div>
+  );
+}
+
+function SetLogin({ person, onDone }: { person: PersonDetail; onDone: (message: string) => void }) {
+  const [form, setForm] = useState({ loginId: person.loginId ?? '', password: '' });
+  const { busy, error, run } = useAction();
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void run(() => api.put<{ loginId: string }>(`/identity/people/${person.id}/login`, form), (r) =>
+      onDone(`User ID ${r.loginId} set. Give ${person.name} the first password privately; they choose their own at their first login.`));
+  };
+  return (
+    <form onSubmit={submit}>
+      <Field label="User ID" hint="3 to 40 lower-case letters, digits, dots, dashes or underscores, starting with a letter"><input value={form.loginId} onChange={(e) => setForm({ ...form, loginId: e.target.value.toLowerCase() })} required autoCapitalize="none" spellCheck={false} /></Field>
+      <Field label="First password" hint="At least 12 characters. They must change it at their first login; their current sessions end now."><input type="text" autoComplete="off" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></Field>
+      <ErrorNote error={error} />
+      <button disabled={busy}>Save</button>
+    </form>
   );
 }
 

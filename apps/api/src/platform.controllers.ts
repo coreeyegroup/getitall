@@ -11,7 +11,7 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { LEVELS as ROLE_LEVELS, PERMISSIONS } from '@getitall/permissions';
-import { AllowPendingMfa, CurrentActor, Meta, Public, type Actor, type RequestMeta } from './core/actor';
+import { AllowPasswordChange, AllowPendingMfa, CurrentActor, Meta, Public, type Actor, type RequestMeta } from './core/actor';
 import { unauthorised } from './core/errors';
 import { Input, normalisePhone } from './core/validate';
 import { clearSessionCookie, setSessionCookie } from './core/session-cookie';
@@ -26,6 +26,12 @@ import { SettingsService } from './settings/settings.service';
 
 const CODE = /^[A-Z0-9][A-Z0-9-]{0,39}$/;
 const PINCODE = /^[1-9][0-9]{5}$/;
+/** The console asks for an HttpOnly cookie instead of a token its scripts could read. */
+function sessionKind(input: Input): boolean {
+  const cookie = input.raw('session') === 'cookie';
+  if (input.raw('session') !== undefined && !cookie) input.problem('session', "must be 'cookie' when given");
+  return cookie;
+}
 const limitOf = (input: Input, max = 200) => input.integer('limit', { min: 1, max }) ?? 50;
 
 function phoneOf(input: Input): string {
@@ -38,6 +44,32 @@ function phoneOf(input: Input): string {
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
+
+  /** Which login methods are on, so login screens show only those. */
+  @Public() @Get('methods')
+  methods() { return this.auth.loginMethods(); }
+
+  @Public() @Post('password/login') @HttpCode(200)
+  async passwordLogin(@Body() body: unknown, @Meta() meta: RequestMeta, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const input = new Input(body);
+    const loginId = input.required('loginId', { max: 40 });
+    const password = input.secret('password', 128);
+    const cookie = sessionKind(input);
+    input.done();
+    const { token, ...session } = await this.auth.loginWithPassword(loginId, password, meta);
+    if (!cookie) return { token, ...session };
+    setSessionCookie(request, response, token, new Date(session.expiresAt));
+    return session;
+  }
+
+  @AllowPasswordChange() @Post('password/change') @HttpCode(200)
+  changePassword(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Body() body: unknown) {
+    const input = new Input(body);
+    const current = input.secret('currentPassword', 128);
+    const next = input.secret('newPassword', 128);
+    input.done();
+    return this.auth.changePassword(actor, meta, current, next);
+  }
 
   @Public() @Post('otp/request') @HttpCode(202)
   request(@Body() body: unknown, @Meta() meta: RequestMeta) {
@@ -52,9 +84,7 @@ export class AuthController {
     const input = new Input(body);
     const phone = phoneOf(input);
     const code = input.required('code', { pattern: /^\d{6}$/, patternHint: 'must be 6 digits' });
-    // The console asks for an HttpOnly cookie instead of a token its scripts could read.
-    const cookie = input.raw('session') === 'cookie';
-    if (input.raw('session') !== undefined && !cookie) input.problem('session', "must be 'cookie' when given");
+    const cookie = sessionKind(input);
     input.done();
     const result = await this.auth.verifyCode(phone, code, meta);
     if (!result.ok) throw unauthorised('The code is wrong or has expired.');
@@ -200,6 +230,16 @@ export class IdentityController {
     };
     input.done();
     return this.identity.updatePerson(actor, meta, id, change);
+  }
+
+  /** Give a person a user ID and a first password; they choose their own at next login. */
+  @Put('people/:id/login')
+  setLogin(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = new Input(body);
+    const loginId = input.required('loginId', { max: 40 });
+    const password = input.secret('password', 128);
+    input.done();
+    return this.auth.adminSetCredentials(actor, meta, id, loginId, password);
   }
 
   @Post('people/:id/mfa-reset') @HttpCode(200)

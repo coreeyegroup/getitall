@@ -37,6 +37,9 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | Method and path | Permission | What it does |
 |---|---|---|
 | `GET /health` | public | Release, environment, database check |
+| `GET /auth/methods` | public | Login methods switched on: `{ userId, phoneCode, email }` |
+| `POST /auth/password/login` | public | `loginId` + `password` (+ optional `session: "cookie"`) → same answer as `/auth/otp/verify`, plus `passwordChangeRequired` |
+| `POST /auth/password/change` | after MFA (allowed while a change is required) | `currentPassword` + `newPassword`; ends your other sessions |
 | `POST /auth/otp/request` | public | Send a 6-digit login code to `phone` (same answer for every number) |
 | `POST /auth/otp/verify` | public | `phone` + `code` (+ optional `session: "cookie"`) → `token` (not with the cookie), `expiresAt`, `person`, `mfa { required, enrolled }` |
 | `GET /auth/me` · `POST /auth/logout` | pre-MFA | Who I am, my role assignments and permissions · end this session |
@@ -48,6 +51,7 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | `GET /geography/resolve?pincode=` or `?lat=&lng=` | any login | The one area for a location |
 | `GET /identity/people` · `GET /identity/people/{id}` | `identity:people:read` | People in scope (phones masked for scoped readers) |
 | `POST /identity/people` · `PATCH /identity/people/{id}` | `identity:people:manage` | Add, rename, disable (ends their sessions) |
+| `PUT /identity/people/{id}/login` | `identity:people:manage` | Set someone's user ID and first password (they must replace it; their sessions end) |
 | `POST /identity/people/{id}/mfa-reset` | `identity:people:manage` | Remove a lost authenticator |
 | `GET /identity/permissions` | any login | The permission catalogue (key, description, read-only, scoped) |
 | `GET/POST /identity/departments` · `PATCH /identity/departments/{id}` | `identity:roles:read` / `manage` | Departments |

@@ -23,7 +23,8 @@ import { maskPhone } from '../core/validate';
 import { AuditService } from '../audit/audit.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 
-const PERSON = `p.id, p.name, p.phone, p.email, p.status, p.version, p.created_at as "createdAt"`;
+const PERSON = `p.id, p.name, p.phone, p.email, p.status, p.version, p.created_at as "createdAt",
+  (select c.login_id from identity.password_credentials c where c.person_id = p.id) as "loginId"`;
 
 @Injectable()
 export class IdentityService implements OnModuleInit {

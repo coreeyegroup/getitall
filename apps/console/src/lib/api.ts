@@ -34,7 +34,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     const detail = data?.detail ?? `The server answered ${response.status}.`;
     const problem = new Problem(response.status, data?.code ?? 'error', detail, data?.errors ?? data?.fieldErrors ?? []);
     if (response.status === 401 && !path.startsWith('/auth/otp')) window.dispatchEvent(new CustomEvent('getitall:logged-out'));
-    if (problem.code === 'mfa_required') window.dispatchEvent(new CustomEvent('getitall:mfa-required'));
+    if (problem.code === 'mfa_required' || problem.code === 'password_change_required') window.dispatchEvent(new CustomEvent('getitall:mfa-required'));
     throw problem;
   }
   return data as T;
@@ -57,13 +57,15 @@ export interface Me {
   person: { id: string; name: string };
   staff: boolean;
   mfa: { required: boolean; enrolled: boolean; verified: boolean };
+  loginId: string | null;
+  passwordChangeRequired: boolean;
   assignments: Assignment[];
 }
 export interface Place {
   id: string; level: string; parentId: string | null; path: string[]; code: string; name: string; status: string;
   gstStateCode: string | null; pincodes: string[] | null; polygon: unknown; centreType: string | null; timezone: string | null; version: number;
 }
-export interface Person { id: string; name: string; phone: string; email: string | null; status: string; version: number; createdAt: string }
+export interface Person { id: string; name: string; phone: string; email: string | null; status: string; version: number; createdAt: string; loginId: string | null }
 export interface PersonAssignment {
   id: string; roleCode: string; roleName: string; level: string; departmentName: string; scopeNodeId: string | null;
   scopeName: string | null; scopeLevel: string | null; validFrom: string; validTo: string | null; status: string;

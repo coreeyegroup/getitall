@@ -5,7 +5,8 @@
  *   loses their phone or authenticator must not be locked out for good. Shell access to the server is the trust
  *   anchor for these few actions; every one is audited as "system:cli" and marked break-glass.
  * Purpose: bootstrap-owner (only while no active owner exists), grant (role to a person, optional scope), staff
- *   (list people holding roles), reset-mfa, login-code (prints a code on this terminal only, never to a log).
+ *   (list people holding roles), set-login (user ID and password; the password comes on standard input), reset-mfa, login-code (prints a code
+ *   on this terminal only, never to a log).
  * Must never: run over HTTP, print one-time codes or tokens, or bootstrap a second owner silently.
  * Dependencies: app.module services, @getitall/env. Consumers: release bin/admin wrapper (scripts/deploy.sh).
  */
@@ -23,6 +24,8 @@ const USAGE = `Usage:
   admin bootstrap-owner "Full Name" PHONE     first owner (only while there is none)
   admin grant PHONE ROLE_CODE [NODE_ID]       give a role (break-glass; normally use the console with approval)
   admin staff                                  list people holding roles
+  admin set-login PHONE USER_ID                set a user ID and password (password read from standard input;
+                                               use bash ./getitall platform admin set-login, which asks twice)
   admin reset-mfa PHONE                        remove a lost authenticator (the person enrols again)
   admin login-code PHONE                       print a login code here (until an SMS provider is connected)`;
 
@@ -60,7 +63,7 @@ async function main(args: string[]): Promise<number> {
         if (!person) person = await identity.createPerson(actor, meta, { name, phone }, client);
         const role = (await client.query(`select id from identity.roles where code = 'owner'`)).rows[0];
         await identity.insertAssignment(client, actor, meta, { personId: person.id, roleId: role.id, scopeNodeId: null, breakGlass: true });
-        console.log(`Owner ${name} (${phone}) created. Log in with this phone number; set up an authenticator app at first login.`);
+        console.log(`Owner ${name} (${phone}) created. Next: bash ./getitall platform admin set-login ${rawPhone} YOUR_USER_ID`);
         return 0;
       });
     }
@@ -83,11 +86,12 @@ async function main(args: string[]): Promise<number> {
 
     if (command === 'staff') {
       const { rows } = await db.pool.query(
-        `select p.name, p.phone, p.status, r.code as role, coalesce(n.name, 'platform') as scope
+        `select p.name, p.phone, p.status, r.code as role, coalesce(n.name, 'platform') as scope, coalesce(c.login_id, '(no user ID)') as login
            from identity.role_assignments a join identity.persons p on p.id = a.person_id join identity.roles r on r.id = a.role_id
-           left join geography.nodes n on n.id = a.scope_node_id where a.status = 'active' order by p.name, r.code`,
+           left join geography.nodes n on n.id = a.scope_node_id left join identity.password_credentials c on c.person_id = p.id
+          where a.status = 'active' order by p.name, r.code`,
       );
-      for (const row of rows) console.log(`${row.name}\t${row.phone}\t${row.status}\t${row.role}\t${row.scope}`);
+      for (const row of rows) console.log(`${row.name}\t${row.login}\t${row.phone}\t${row.status}\t${row.role}\t${row.scope}`);
       if (!rows.length) console.log('Nobody holds a role yet. Run: admin bootstrap-owner "Full Name" PHONE');
       return 0;
     }
@@ -105,6 +109,24 @@ async function main(args: string[]): Promise<number> {
       });
     }
 
+    if (command === 'set-login') {
+      const [rawPhone, loginId] = rest;
+      if (!loginId || rest.length !== 2) throw new Error(USAGE);
+      const phone = phoneOf(rawPhone);
+      const person = (await db.pool.query(`select id, name from identity.persons where phone = $1`, [phone])).rows[0];
+      if (!person) throw new Error('No person with that phone number. Add them in the console first.');
+      const password = await readPassword();
+      try {
+        const set = await app.get(AuthService).setCredentials(actor, meta, person.id, loginId, password, { mustChange: false });
+        console.log(`${person.name} can now log in with user ID ${set.loginId} and that password (recorded in the audit log).`);
+      } catch (error) {
+        const problems = (error as { fieldErrors?: Array<{ field: string; message: string }> }).fieldErrors;
+        if (problems?.length) throw new Error(problems.map((p) => `${p.field === 'loginId' ? 'User ID' : 'Password'} ${p.message}.`).join('\n'));
+        throw error;
+      }
+      return 0;
+    }
+
     if (command === 'login-code') {
       const issued = await app.get(AuthService).issueCodeFromServer(phoneOf(rest[0]));
       console.log(`Login code ${issued.code} (valid ${Math.round(issued.expiresInSeconds / 60)} minutes, once). Recorded in the audit log.`);
@@ -117,8 +139,23 @@ async function main(args: string[]): Promise<number> {
   }
 }
 
+/** The password arrives on standard input (one line) so it never appears in the process list or shell history. */
+async function readPassword(): Promise<string> {
+  if (process.stdin.isTTY) throw new Error('Run it as: bash ./getitall platform admin set-login PHONE USER_ID (it asks for the password).');
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  const password = Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '');
+  if (!password) throw new Error('No password given.');
+  return password;
+}
+
 // exitCode, not exit(): output written to a pipe must be flushed before the process ends.
 main(process.argv.slice(2)).then(
   (code) => { process.exitCode = code; },
-  (error: Error) => { console.error(error.message); process.exitCode = 1; },
+  (error: Error & { getResponse?: () => unknown }) => {
+    // API errors carry their human message in the problem detail.
+    const detail = (error.getResponse?.() as { detail?: string } | undefined)?.detail;
+    console.error(detail ?? error.message);
+    process.exitCode = 1;
+  },
 );
