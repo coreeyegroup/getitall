@@ -27,12 +27,12 @@ with each module and the typed client in `packages/api-client` is generated from
 | Webhooks out (Option, Phase 8) | Signed, retried with back-off, event catalogue versioned like the API |
 | Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` from the API; HTTPS and HSTS at Caddy |
 
-## Endpoints that exist now (0.20.0)
+## Endpoints that exist now (0.22.0)
 
 All under `/api/v1` except `/health`. Every route needs `Authorization: Bearer <token>` except the three marked
 *public*. The console (served at `/console`, same origin) instead logs in with `"session": "cookie"`: the API sets
 an HttpOnly, SameSite=Strict cookie `getitall_session` (path `/api/v1`) and returns no token; requests that change
-data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). A Bearer header always wins. Staff must also pass the authenticator step (`mfa_required` otherwise) except on routes marked *pre-MFA*.
+data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). A Bearer header always wins. Since 0.22.0 the authenticator is optional (DEC-33): a person who has set one up, staff when the setting `identity.staff_mfa_required` is on, and holders of roles listed in `identity.mfa_required_roles` must pass the authenticator step (`mfa_required` otherwise) except on routes marked *pre-MFA*. `/auth/me` reports `mfa { required, enrolled, verified, requiredByPolicy }`.
 
 | Method and path | Permission | What it does |
 |---|---|---|
@@ -44,6 +44,7 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | `POST /auth/otp/verify` | public | `phone` + `code` (+ optional `session: "cookie"`) → `token` (not with the cookie), `expiresAt`, `person`, `mfa { required, enrolled }` |
 | `GET /auth/me` · `POST /auth/logout` | pre-MFA | Who I am, my role assignments and permissions · end this session |
 | `POST /auth/mfa/enrol` · `POST /auth/mfa/verify` | pre-MFA | Authenticator secret and `otpauth://` URI · confirm a 6-digit authenticator code |
+| `POST /auth/mfa/remove` | after MFA | `code` from the app; removes your own authenticator and ends your other sessions; 409 `mfa_required_by_policy` when a setting requires it for you |
 | `GET /geography/nodes` · `GET /geography/nodes/{id}` | `geography:read` | Tree in scope (filters `parentId`, `level`, `status`, `q`) |
 | `POST /geography/nodes` · `PATCH /geography/nodes/{id}` | `geography:manage` at the parent / node | Create a state, city, area or centre; change name, status, pincodes, polygon (send `version`) |
 | `PUT /geography/centres/{centreId}/areas/{areaId}` | `geography:manage` | A centre serves an area, with distance and time limits |
@@ -64,4 +65,19 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | `GET /settings/history/{key}?scopeNodeId=` | `settings:read` | Changes at one scope |
 | `POST /settings/changes` | `settings:change` in scope | `key`, `scopeNodeId`, `value` or `reset`, optional `validFrom`, `note`; risky settings go to approval |
 | `GET /audit` | `audit:read` | Audit entries in scope (filters `subjectType`, `subjectId`, `actorId`, `action`, `before`) |
-| `GET /search?q=` | any of the above | Places, people, roles and settings the caller may read |
+| `GET /search?q=` | any of the above | Places, people, roles, catalogue listings and settings the caller may read |
+| `GET /catalogue/categories` · `GET /catalogue/categories/{id}` | `catalogue:read` | Category tree (products, services or both) · one category with its ancestors and attributes (inherited ones marked) |
+| `POST /catalogue/categories` · `PATCH /catalogue/categories/{id}` | `catalogue:manage` | `code`, `name`, `kind`, `parentId`, `hsnSac`, `gstRateBp`, `packagedGoods`, `returnDays`, `buyerTypes`, `requiredDocuments`; retire only when nothing active is inside (send `version`) |
+| `POST /catalogue/categories/{id}/attributes` · `PATCH /catalogue/attributes/{id}` | `catalogue:manage` | Attributes: `text`, `number`, `choice`, `boolean`, `date`; `required`, `variant`, `filter`, `shown`; codes unique up and down the tree |
+| `GET/POST /catalogue/brands` · `PATCH /catalogue/brands/{id}` | read / `catalogue:manage` | Brands (`authorisedSellersOnly`) |
+| `GET/POST /catalogue/skills` · `PATCH /catalogue/skills/{id}` | read / `catalogue:manage` | Technician skills services can require |
+| `GET /catalogue/items` · `GET /catalogue/items/{id}` | `catalogue:read` | Listings (filters `kind`, `status`, `categoryId` (includes sub-categories), `q`, `review=true`) · one listing: live version, draft, retired variants |
+| `POST /catalogue/items` | `catalogue:manage` | `kind` (product or service), `categoryId`, `code`, `name` → a draft listing |
+| `PUT /catalogue/items/{id}/draft` | `catalogue:manage` | `draft` (the whole working copy: basics, attributes, legal label facts, variants with packs or service options, service details, add-ons) and optional `categoryId`; refused while in review |
+| `GET /catalogue/items/{id}/check` | `catalogue:read` | `{ ready, problems[] }`: what stops the draft from going live |
+| `POST /catalogue/items/{id}/submit` | `catalogue:manage` | Publishes at once when you hold `catalogue:review` and `catalogue.publish_second_person` is off; otherwise an approval request (`catalogue.item.publish`) |
+| `POST /catalogue/items/{id}/withdraw` · `/discard-draft` | `catalogue:manage` | Take a draft back from review · throw the draft away (live version stays) |
+| `POST /catalogue/items/{id}/status` | `catalogue:manage` | `status`: `live`, `paused`, `retired` |
+| `GET /catalogue/availability?nodeId=` | `catalogue:read` | Switches set at one place (none = whole platform) |
+| `PUT /catalogue/availability` | `catalogue:availability` at the place | `subjectType` (category or item), `subjectId`, `nodeId`, `kind` (`on`, `off`, `inherit`), optional `buyerTypes`, `validFrom`, `validTo`, `note`; not for centres |
+| `GET /catalogue/availability/explain?itemId=&nodeId=&buyerType=` | `catalogue:read` | Whether a listing can be offered at a place, for which buyers, and every reason |

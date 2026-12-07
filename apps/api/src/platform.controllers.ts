@@ -113,6 +113,15 @@ export class AuthController {
     input.done();
     return this.auth.verifyMfa(actor, meta, code);
   }
+
+  /** Remove my own authenticator (a current code proves it is mine); refused when my role requires one. */
+  @Post('mfa/remove') @HttpCode(200)
+  removeMfa(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Body() body: unknown) {
+    const input = new Input(body);
+    const code = input.required('code', { pattern: /^\d{6}$/, patternHint: 'must be 6 digits' });
+    input.done();
+    return this.auth.removeOwnMfa(actor, meta, code);
+  }
 }
 
 @Controller('geography')

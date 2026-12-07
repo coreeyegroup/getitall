@@ -43,6 +43,8 @@ await resetTestDatabase(pool);
 await migrate(pool, join(ROOT, 'db', 'migrations'));
 await pool.end();
 admin('bootstrap-owner', 'Owner One', '9000000001');
+// The authenticator is optional by default (DEC-33); this run requires it for staff so the second-factor screens stay covered.
+admin('setting', 'identity.staff_mfa_required', 'true');
 execFileSync(process.execPath, [join(ROOT, 'apps/api/dist/admin.js'), 'set-login', '9000000001', 'owner.one'], { env, input: 'boss passphrase 0001' });
 
 const api = spawn(process.execPath, [join(ROOT, 'apps/api/dist/main.js')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -207,9 +209,55 @@ try {
   await owner.getByRole('navigation').getByRole('link', { name: 'People and access' }).click();
   await owner.getByRole('cell', { name: 'City Lead' }).click();
   await owner.getByRole('heading', { name: 'City Lead', exact: true }).waitFor();
-  await owner.getByPlaceholder('Search places, people, roles, settings').fill('Second');
+  await owner.getByPlaceholder('Search places, people, roles, listings, settings').fill('Second');
   await owner.locator('.results').getByRole('link', { name: /Second Admin/ }).click();
   await owner.getByRole('heading', { name: 'Second Admin', exact: true }).waitFor();
+
+  // Catalogue: a category, a product drafted and published, switched on for the platform, then explained for an area.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Catalogue categories' }).click();
+  await owner.getByRole('button', { name: 'Add category' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Name', { exact: true }).fill('Home appliances');
+  await dialog.getByLabel('Code', { exact: true }).fill('home-appliances');
+  await dialog.getByLabel('HSN code').fill('8509');
+  await dialog.getByLabel('GST rate (%)').fill('18');
+  await dialog.getByRole('button', { name: 'Add category' }).click();
+  await owner.getByRole('heading', { name: 'Home appliances', exact: true }).waitFor();
+  await shot(owner, 'catalogue-category');
+  await owner.getByRole('navigation').getByRole('link', { name: 'Products and services' }).click();
+  await owner.getByRole('button', { name: 'Add product or service' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Category').selectOption({ label: 'Home appliances' });
+  await dialog.getByLabel('Name', { exact: true }).fill('Mixer grinder 750 W');
+  await dialog.getByRole('button', { name: 'Create and open the editor' }).click();
+  await owner.waitForURL('**/console/item/?id=*');
+  await owner.getByRole('button', { name: 'Add variant' }).click();
+  const variant = owner.locator('.card.inset').first();
+  await variant.getByLabel('Name', { exact: true }).fill('750 W, white');
+  await variant.getByLabel('MRP (₹)').fill('4,999.50');
+  await owner.getByRole('button', { name: 'Save draft' }).click();
+  await owner.getByText('Draft saved.').waitFor();
+  await owner.getByRole('button', { name: 'Check' }).click();
+  await owner.getByText('Ready to publish: nothing is missing.').waitFor();
+  await owner.getByRole('button', { name: 'Publish', exact: true }).click();
+  await owner.getByText('Published: the listing is live').waitFor();
+  await owner.getByRole('cell', { name: /MRP ₹4,999\.50/ }).waitFor();
+  await shot(owner, 'catalogue-item');
+  await owner.getByRole('navigation').getByRole('link', { name: 'Availability by place' }).click();
+  await owner.getByRole('button', { name: 'Switch a category' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Category').selectOption({ label: 'Home appliances' });
+  await dialog.getByLabel('Note').fill('launch');
+  await dialog.getByRole('button', { name: 'Save switch' }).click();
+  await owner.getByRole('link', { name: 'Home appliances' }).waitFor();
+  await shot(owner, 'catalogue-availability');
+  await owner.getByPlaceholder('Search places, people, roles, listings, settings').fill('Mixer');
+  await owner.locator('.results').getByRole('link', { name: /Mixer grinder 750 W/ }).click();
+  await owner.waitForURL('**/console/item/?id=*');
+  await owner.getByRole('heading', { name: 'Where is it offered?' }).waitFor();
+  await owner.getByLabel('Place').selectOption({ label: 'Karnataka › Bengaluru › HSR Layout (area)' });
+  await owner.getByText('Offered here to retail, business, institution buyers.').waitFor();
+  await shot(owner, 'catalogue-explain');
 
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
@@ -228,7 +276,7 @@ try {
   await owner.waitForURL('**/console/login/');
 
   if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
-  console.log(`browser OK: owner and a second admin ran the Phase 1 gate in the console on port ${port}`);
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate and the catalogue flow in the console on port ${port}`);
 } catch (error) {
   console.error('✗ ' + (error.stack ?? error));
   if (problems.length) console.error(problems.join('\n'));

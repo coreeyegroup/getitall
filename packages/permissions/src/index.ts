@@ -35,6 +35,10 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('approvals:read', 'See approval requests in scope', true, true),
   define('approvals:decide', 'Approve or reject requests made by someone else', false, true),
   define('audit:read', 'Read the audit log in scope', true, true),
+  define('catalogue:read', 'See categories, attributes, brands, skills, products and services', true, false),
+  define('catalogue:manage', 'Create and change categories, attributes, brands, skills, and draft products and services', false, false),
+  define('catalogue:review', 'Publish products and services, and approve what others submit', false, false),
+  define('catalogue:availability', 'Switch categories, products and services on or off in places in scope', false, true),
 ];
 
 const BY_KEY = new Map(PERMISSIONS.map((p) => [p.key, p]));

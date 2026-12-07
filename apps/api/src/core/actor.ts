@@ -19,6 +19,8 @@ export interface Actor {
   /** Holds any active Core Eye role assignment (staff); customers hold none. */
   readonly isStaff: boolean;
   readonly mfaVerified: boolean;
+  /** A confirmed authenticator exists: then it is always asked, whatever the settings say. */
+  readonly mfaEnrolled?: boolean;
   /** Someone else set this person's password: they must choose their own before doing anything else. */
   readonly passwordChangeRequired?: boolean;
 }

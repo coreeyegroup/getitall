@@ -37,6 +37,10 @@ const NAV: Array<{ href: string; label: string; permission?: string }> = [
   { href: '/places/', label: 'Places', permission: 'geography:read' },
   { href: '/people/', label: 'People and access', permission: 'identity:people:read' },
   { href: '/roles/', label: 'Departments and roles', permission: 'identity:roles:read' },
+  { href: '/catalogue/', label: 'Catalogue categories', permission: 'catalogue:read' },
+  { href: '/items/', label: 'Products and services', permission: 'catalogue:read' },
+  { href: '/availability/', label: 'Availability by place', permission: 'catalogue:read' },
+  { href: '/brands/', label: 'Brands and skills', permission: 'catalogue:read' },
   { href: '/settings/', label: 'Settings', permission: 'settings:read' },
   { href: '/approvals/', label: 'Approvals', permission: 'approvals:read' },
   { href: '/audit/', label: 'Audit log', permission: 'audit:read' },
@@ -56,7 +60,7 @@ export function Shell({ title, actions, children }: { title: string; actions?: R
     window.addEventListener('getitall:logged-out', toLogin);
     window.addEventListener('getitall:mfa-required', toLogin);
     api.get<Me>('/auth/me').then((who) => {
-      if ((who.staff && who.mfa.required && !who.mfa.verified) || who.passwordChangeRequired) toLogin();
+      if ((who.mfa.required && !who.mfa.verified) || who.passwordChangeRequired) toLogin();
       else setMe(who);
     }, (problem) => (problem instanceof Problem && problem.status === 401 ? toLogin() : setError(problem)));
     return () => { window.removeEventListener('getitall:logged-out', toLogin); window.removeEventListener('getitall:mfa-required', toLogin); };
@@ -131,6 +135,7 @@ interface SearchResult {
   people: Array<{ id: string; name: string; phone: string; status: string }>;
   roles: Array<{ id: string; code: string; name: string; departmentName: string }>;
   settings: Array<{ key: string; label: string; group: string }>;
+  items?: Array<{ id: string; kind: string; code: string; name: string; status: string }>;
 }
 
 function Search() {
@@ -152,10 +157,10 @@ function Search() {
   }, [q]);
 
   if (disabled) return <div className="search" />;
-  const total = result ? result.places.length + result.people.length + result.roles.length + result.settings.length : 0;
+  const total = result ? result.places.length + result.people.length + result.roles.length + result.settings.length + (result.items?.length ?? 0) : 0;
   return (
     <div className="search" onBlur={() => setTimeout(() => setOpen(false), 150)}>
-      <input type="search" placeholder="Search places, people, roles, settings" value={q} onFocus={() => setOpen(true)}
+      <input type="search" placeholder="Search places, people, roles, listings, settings" value={q} onFocus={() => setOpen(true)}
         onChange={(e) => { setQ(e.target.value); setOpen(true); }} aria-label="Search" />
       {open && result ? (
         <div className="results">
@@ -163,6 +168,7 @@ function Search() {
           {result.places.map((p) => <Link key={p.id} href={`/places/?id=${p.id}`}><b>{p.name}</b> <span className="muted">{p.level} · {p.code}</span></Link>)}
           {result.people.map((p) => <Link key={p.id} href={`/people/?id=${p.id}`}><b>{p.name}</b> <span className="muted">{p.phone}</span></Link>)}
           {result.roles.map((r) => <Link key={r.id} href={`/roles/?id=${r.id}`}><b>{r.name}</b> <span className="muted">role · {r.departmentName}</span></Link>)}
+          {result.items?.map((i) => <Link key={i.id} href={`/item/?id=${i.id}`}><b>{i.name}</b> <span className="muted">{i.kind} · {i.status} · {i.code}</span></Link>)}
           {result.settings.map((s) => <Link key={s.key} href={`/settings/?key=${encodeURIComponent(s.key)}`}><b>{s.label}</b> <span className="muted">setting · {s.group}</span></Link>)}
         </div>
       ) : null}

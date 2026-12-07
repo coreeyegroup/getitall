@@ -67,6 +67,8 @@ before(async () => {
   await migrate(pool, join(root, 'db', 'migrations'));
   // Most of these tests log in with mobile codes, which are off by default since 0.21.0 (user ID is the main method).
   await pool.query(`insert into settings.values (id, key, kind, value, note) values ($1, 'identity.login.phone_code_enabled', 'set', 'true', 'tests')`, [uuidv7()]);
+  // The authenticator is optional by default since 0.22.0; these tests cover staff who must use it.
+  await pool.query(`insert into settings.values (id, key, kind, value, note) values ($1, 'identity.staff_mfa_required', 'set', 'true', 'tests')`, [uuidv7()]);
   await pool.end();
   app = await createApp(loadEnv(vars), release, { consoleDir: null });
   await app.listen(0, '127.0.0.1');
@@ -84,7 +86,7 @@ test('Phase 1 gate: owner, places, people, roles, approvals, settings, scopes, a
   await ok(call(null, 'POST', '/auth/otp/request', { phone: '9000000001' }), 202);
   const firstCode = memoryOutbox.at(-1)!.params.code;
   const pending = await ok(call(null, 'POST', '/auth/otp/verify', { phone: '+919000000001', code: firstCode }));
-  assert.deepEqual(pending.mfa, { required: true, enrolled: false });
+  assert.deepEqual(pending.mfa, { required: true, enrolled: false, requiredByPolicy: true });
   const blocked = await call(pending.token, 'GET', '/geography/nodes');
   assert.equal(blocked.status, 403);
   assert.equal(blocked.body.code, 'mfa_required');

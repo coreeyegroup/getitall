@@ -98,8 +98,11 @@ Log in with your **user ID and password** (0.21.0: the main login method, DEC-32
 available as the setting **Log in with a mobile code** (off until an SMS provider is connected, section 4b); email
 login comes later. If every method is switched off, user ID login stays on so nobody is locked out.
 
-The first time, the console shows a QR code: scan it with an authenticator app (Google Authenticator, Microsoft
-Authenticator, 1Password) and enter the 6 digits it shows; afterwards enter a fresh 6-digit code at every login.
+The authenticator app is optional since 0.22.0 (DEC-33). Anyone can add one under **Change password ›
+Authenticator** (scan the QR code with Google Authenticator, Microsoft Authenticator or 1Password and enter the 6
+digits); once added, every login asks for a fresh code. To require it, change the settings **Authenticator required
+for all staff** or **Authenticator required for these roles** (risky: they need a second person, or the server command
+below while you are the only administrator).
 Staff get their user ID from an administrator (People and access › Set user ID, with a first password they must
 replace at their first login). Forgotten password: an administrator uses **Reset password** there, or on the
 server `bash ./getitall platform admin set-login PHONE USER_ID`. The same steps work through the API for other
@@ -110,6 +113,9 @@ bash ./getitall platform admin staff                               # who holds w
 bash ./getitall platform admin grant 9876500000 platform_admin     # break-glass grant (audited); normally use approvals
 bash ./getitall platform admin reset-mfa 9876543210                # lost authenticator
 bash ./getitall platform admin login-code 9876543210               # a mobile code, only when that method is on
+bash ./getitall platform admin setting identity.staff_mfa_required             # show a setting
+bash ./getitall platform admin setting identity.staff_mfa_required true        # change it (audited break-glass, no approval)
+bash ./getitall platform admin setting buyers.business_enabled true PLACE_ID   # change it for one place
 ```
 
 A second person is needed for every grant, role-permission change and risky setting (maker-checker). Add your

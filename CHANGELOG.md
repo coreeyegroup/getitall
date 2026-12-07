@@ -4,6 +4,36 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.22.0] · 2026-12-07 · Agent: Claude
+- **Phase 2 begins: the catalogue** (DEC-33, MW-15; `docs/rebuild/PHASE2.md`). One category tree for products and
+  services (migration 004, schema `catalogue`) with HSN/SAC, GST rate, packaged-goods flag, return days, buyer types
+  and seller documents, inherited down the tree; attributes (text, number, choice, yes/no, date) that can be required,
+  make variants, filter or stay internal; brands and technician skills.
+  - Listings keep a draft beside the live version. A publish check lists what is missing (Legal Metrology label facts
+    for packaged goods, HSN/SAC and GST, required attributes, service duration, pricing method, skills, parts).
+    A catalogue reviewer publishes at once; the risky setting `catalogue.publish_second_person` sends every publish
+    to Approvals instead. Pause, resume, retire; variants and packs no longer in a draft are retired, not deleted.
+  - Products: variants with MRP (paise), net quantity, barcode, weight and size; packs (single, box, carton) with
+    buyer types and minimum, maximum and step quantities. Services: options with duration, pricing method, inclusions,
+    exclusions, checklist, crew, equipment, skills, parts, add-ons.
+  - Availability by place: switch a category or listing on or off for the platform, a state, city or area, for chosen
+    buyer types and dates; "off" above wins; an explanation shows why a listing is or is not offered at a place.
+  - Settings stored now for the next releases: buyer types by place (`buyers.*`, retail on, business and institution
+    off) and offer ranking (`catalogue.offer_ranking`).
+  - Roles `catalogue_manager` and `catalogue_reviewer` (department Catalogue and content); permissions
+    `catalogue:read`, `catalogue:manage`, `catalogue:review`, `catalogue:availability` (by place).
+  - Console: Catalogue categories, Products and services, the listing editor, Availability by place, Brands and
+    skills; global search finds listings.
+- **Authenticator optional** (owner direction): required for a person once they add one (Change password ›
+  Authenticator, removable with a current code), or by the risky settings "Authenticator required for all staff"
+  (now off by default) and "Authenticator required for these roles". Threat T22.
+- Server: `bash ./getitall platform admin setting KEY [VALUE [PLACE_ID]]` shows or changes any setting as audited
+  break-glass (needed while there is only one administrator to approve risky settings).
+- Verified: 46 API tests (new: catalogue flow end to end, optional authenticator, content and availability rules),
+  browser test (adds a category, drafts, checks and publishes a product, switches the category on, explains it for
+  an area), lint, types, smoke, both release checks.
+- Not verified: on core-node (owner runs the update below). Next: 0.23.0 pricing and buyers.
+
 ## [0.21.0] · 2026-12-07 · Agent: Claude
 - Login by **user ID and password** is now the main method (owner direction; DEC-32, MW-14). Mobile-code login
   stays built but is switched off by default (setting "Log in with a mobile code"); email login is planned. User ID

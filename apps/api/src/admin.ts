@@ -5,7 +5,7 @@
  *   loses their phone or authenticator must not be locked out for good. Shell access to the server is the trust
  *   anchor for these few actions; every one is audited as "system:cli" and marked break-glass.
  * Purpose: bootstrap-owner (only while no active owner exists), grant (role to a person, optional scope), staff
- *   (list people holding roles), set-login (user ID and password; the password comes on standard input), reset-mfa, login-code (prints a code
+ *   (list people holding roles), setting (show or change a setting at once), set-login (user ID and password; the password comes on standard input), reset-mfa, login-code (prints a code
  *   on this terminal only, never to a log).
  * Must never: run over HTTP, print one-time codes or tokens, or bootstrap a second owner silently.
  * Dependencies: app.module services, @getitall/env. Consumers: release bin/admin wrapper (scripts/deploy.sh).
@@ -19,6 +19,8 @@ import { normalisePhone } from './core/validate';
 import { AuditService } from './audit/audit.service';
 import { IdentityService } from './identity/identity.service';
 import { AuthService } from './identity/auth.service';
+import { SettingsService } from './settings/settings.service';
+import { settingDefinition } from './settings/registry';
 
 const USAGE = `Usage:
   admin bootstrap-owner "Full Name" PHONE     first owner (only while there is none)
@@ -27,7 +29,9 @@ const USAGE = `Usage:
   admin set-login PHONE USER_ID                set a user ID and password (password read from standard input;
                                                use bash ./getitall platform admin set-login, which asks twice)
   admin reset-mfa PHONE                        remove a lost authenticator (the person enrols again)
-  admin login-code PHONE                       print a login code here (until an SMS provider is connected)`;
+  admin login-code PHONE                       print a login code here (until an SMS provider is connected)
+  admin setting KEY [VALUE [PLACE_ID]]         show a setting, or change it at once (break-glass, audited; for
+                                               risky settings while there is no second administrator)`;
 
 const meta = { requestId: `cli-${process.pid}` };
 const actor = { system: 'system:cli' };
@@ -124,6 +128,29 @@ async function main(args: string[]): Promise<number> {
         if (problems?.length) throw new Error(problems.map((p) => `${p.field === 'loginId' ? 'User ID' : 'Password'} ${p.message}.`).join('\n'));
         throw error;
       }
+      return 0;
+    }
+
+    if (command === 'setting') {
+      const [key, raw, placeId] = rest;
+      if (!key || rest.length > 3) throw new Error(USAGE);
+      const settings = app.get(SettingsService);
+      const def = settingDefinition(key);
+      if (!def) throw new Error(`No setting ${key}. Settings are listed in the console under Settings.`);
+      if (raw === undefined) {
+        console.log(`${def.label} (${key}) = ${JSON.stringify(await settings.value(key))}  [default ${JSON.stringify(def.default)}${def.risky ? ', risky' : ''}]`);
+        return 0;
+      }
+      // Booleans and numbers are typed as JSON (true, 5); anything else is taken as text.
+      let value: unknown = raw;
+      if (def.type !== 'string') { try { value = JSON.parse(raw); } catch { value = raw; } }
+      try {
+        await settings.changeFromServer(meta, { key, scopeNodeId: placeId ?? null, value });
+      } catch (error) {
+        const detail = (error as { getResponse?: () => { detail?: string } }).getResponse?.().detail;
+        throw new Error(detail ?? String(error));
+      }
+      console.log(`${def.label} is now ${JSON.stringify(value)}${placeId ? ` at ${placeId}` : ' for the whole platform'} (recorded in the audit log as break-glass).`);
       return 0;
     }
 

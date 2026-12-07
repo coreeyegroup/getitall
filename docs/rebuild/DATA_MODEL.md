@@ -57,6 +57,12 @@ architect review; nothing here is a migration yet.
   `performance_score`.
 
 ### catalogue (Category management; service category)
+Built in 0.22.0 (migration 004): `categories` (one tree, `path uuid[]`, kind product, service or both, HSN/SAC, GST
+rate in basis points, packaged-goods flag, return days, buyer types, seller documents), `attributes`, `brands`,
+`skills`, `items` (status draft, live, paused, retired; live `content` plus a `draft` working copy and review state),
+`variants` (MRP in paise, net quantity, barcode, dimensions, duration for service options), `packs` (units, buyer
+types, minimum, maximum and step quantities), `addons`, and `availability` (append-only switches by subject and
+place: on, off, inherit, buyer types, dates). The earlier plan below remains the direction for offers (0.24.0).
 - `category` (tree; type product or service), `attribute`, `category_attribute`.
 - `product` → `sku` (variant, GTIN, HSN code, tax class, dimensions); `service_package` (duration, checklist, skill
   required, SAC code) → `add_on`; `bundle`; `media`.
