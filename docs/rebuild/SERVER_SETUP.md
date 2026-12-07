@@ -48,28 +48,40 @@ it). To restore data, see section 6.
 
 ## 4. Add the database (required from 0.19.0, Build Phase 1)
 
+GETITALL gets its **own PostgreSQL 18 cluster on port 5435**, so it never shares settings, upgrades or restarts with
+other projects' databases on the same server (core-node also runs a PostgreSQL 14 cluster on 5432 and other 18
+clusters on 5433 and 5434). Check what exists first with `pg_lsclusters`.
+
 ```bash
-# PostgreSQL 18 and PostGIS from the PostgreSQL project's own apt repository
+# PostgreSQL 18, its client tools and PostGIS from the PostgreSQL project's apt repository (skip if installed)
 sudo apt install -y postgresql-common
 sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-sudo apt install -y postgresql-18 postgresql-18-postgis-3 postgresql-client-18
+sudo apt install -y postgresql-18 postgresql-client-18 postgresql-18-postgis-3
 
-# Database and owner role. Type a strong password when asked (letters and digits only keeps the URL simple);
-# keep it out of the repository and chat.
-sudo -u postgres createuser --pwprompt getitall
-sudo -u postgres createdb --owner getitall getitall
+# A dedicated cluster "getitall" on port 5435, started now and at boot
+sudo pg_createcluster 18 getitall --port 5435 --start
+sudo systemctl enable postgresql@18-getitall
+pg_lsclusters                                   # 18 getitall 5435 online
+
+# Owner role and database inside that cluster. Type a strong password when asked (letters and digits keep the URL
+# simple); keep it out of the repository and chats.
+sudo -u postgres createuser -p 5435 --pwprompt getitall
+sudo -u postgres createdb -p 5435 --owner getitall getitall
+sudo -u postgres psql -p 5435 -d getitall -c 'create extension if not exists postgis;'
 
 # Tell the platform: add these two lines (replace PASSWORD), then save
 sudo nano /etc/getitall-platform/platform.env
-#   DATABASE_URL=postgresql://getitall:PASSWORD@127.0.0.1:5432/getitall
+#   DATABASE_URL=postgresql://getitall:PASSWORD@127.0.0.1:5435/getitall
 #   DATABASE_REQUIRED=true
 
-# Redeploy: backs up (nothing yet), applies the migrations, checks the database
+# Redeploy: backs up with the pg_dump of the server's own version, applies the migrations, checks the database
 bash ./getitall platform update && bash ./getitall platform status
 ```
 
 `status` should then show `"checks":{"database":"ok"}`. With `DATABASE_REQUIRED=true` a release whose database is
-unreachable fails its health check and is rolled back.
+unreachable fails its health check and is rolled back. The deploy asks the server for its major version and uses
+`/usr/lib/postgresql/<major>/bin/pg_dump`; if that client is missing it stops before changing anything and names the
+package to install (`postgresql-client-<major>`).
 
 ## 4a. First owner and logging in (once)
 
@@ -120,7 +132,7 @@ Direct provider adapters can be added later behind the same contract.
 | `HOST` | `127.0.0.1` | Listen address; keep localhost and publish through Caddy |
 | `PORT` | `18990` | API port; must not be 18981 (0.16 build) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `DATABASE_URL` | unset | `postgresql://user:password@host:5432/db` |
+| `DATABASE_URL` | unset | `postgresql://user:password@127.0.0.1:5435/getitall` |
 | `DATABASE_REQUIRED` | `auto` | `true` from Phase 1; `auto` means required once `DATABASE_URL` is set |
 | `WORKER_INTERVAL_MS` | `30000` | Worker heartbeat interval |
 | `GETITALL_SECRET_KEY` | created by the 0.19.0 deploy | 32 random bytes (base64) that encrypt authenticator secrets; back it up with the database |
@@ -136,11 +148,11 @@ database and check it (the quality gate asks for one drill per phase):
 
 ```bash
 sudo ls -1t /var/backups/getitall-platform/ | head
-sudo -u postgres createdb --owner getitall getitall_restore_check
-sudo pg_restore --no-owner --dbname=postgresql://getitall:PASSWORD@127.0.0.1:5432/getitall_restore_check \
-  /var/backups/getitall-platform/<file>.dump
-sudo -u postgres psql getitall_restore_check -c 'select * from platform_release_log order by id desc limit 5'
-sudo -u postgres dropdb getitall_restore_check
+sudo -u postgres createdb -p 5435 --owner getitall getitall_restore_check
+sudo /usr/lib/postgresql/18/bin/pg_restore --no-owner \
+  --dbname=postgresql://getitall:PASSWORD@127.0.0.1:5435/getitall_restore_check /var/backups/getitall-platform/<file>.dump
+sudo -u postgres psql -p 5435 getitall_restore_check -c 'select * from platform_release_log order by id desc limit 5'
+sudo -u postgres dropdb -p 5435 getitall_restore_check
 ```
 
 Continuous archiving off the server (pgBackRest or WAL to S3-compatible storage in India) is set up in Phase 1

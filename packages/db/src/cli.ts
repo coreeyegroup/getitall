@@ -3,7 +3,8 @@
  *
  * Why it exists: scripts/deploy.sh must apply migrations before the new release starts, and stop the deploy if they
  *   fail, without starting the API.
- * Purpose: `migrate` applies pending migrations and records the release; `status` lists applied and pending ones.
+ * Purpose: `migrate` applies pending migrations and records the release; `status` lists applied and pending ones;
+ *   `server-major` prints the server's PostgreSQL major version (the deploy picks the matching pg_dump with it).
  *   With no DATABASE_URL it says so and exits 0, so the Phase 0 hello-world release deploys before a database exists.
  * Must never: print the database password or apply migrations outside the advisory lock in migrate().
  * Dependencies: @getitall/env, ./index. Consumers: scripts/deploy.sh, npm run migrate.
@@ -13,8 +14,8 @@ import { loadEnv, loadRelease, redactUrl, releaseRoot } from '@getitall/env';
 import { createPool, migrate, readMigrations, recordRelease } from './index';
 
 async function main(command: string | undefined): Promise<number> {
-  if (command !== 'migrate' && command !== 'status') {
-    console.error('Usage: cli.js migrate|status');
+  if (command !== 'migrate' && command !== 'status' && command !== 'server-major') {
+    console.error('Usage: cli.js migrate|status|server-major');
     return 2;
   }
   const env = loadEnv();
@@ -26,6 +27,11 @@ async function main(command: string | undefined): Promise<number> {
   }
   const pool = createPool(env.databaseUrl, 'getitall-migrate');
   try {
+    if (command === 'server-major') {
+      const { rows } = await pool.query<{ v: string }>("select current_setting('server_version_num') as v");
+      console.log(Math.floor(Number(rows[0].v) / 10000));
+      return 0;
+    }
     console.log(`Database: ${redactUrl(env.databaseUrl)}`);
     if (command === 'status') {
       const files = readMigrations(dir);
@@ -43,10 +49,11 @@ async function main(command: string | undefined): Promise<number> {
   }
 }
 
+// exitCode, not exit(): output written to a pipe (the deploy reads server-major) must be flushed first.
 main(process.argv[2]).then(
-  (code) => process.exit(code),
+  (code) => { process.exitCode = code; },
   (error: Error) => {
     console.error(error.message);
-    process.exit(1);
+    process.exitCode = 1;
   },
 );

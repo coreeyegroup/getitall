@@ -58,3 +58,9 @@ test('uuidv7 is version 7, variant 10 and sorts by time', () => {
   assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.ok(a < b);
 });
+
+test('server-major prints the PostgreSQL major version (the deploy picks pg_dump with it)', { skip: !databaseUrl && 'GETITALL_TEST_DATABASE_URL not set' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const out = execFileSync(process.execPath, [join(__dirname, 'cli.js'), 'server-major'], { env: { ...process.env, DATABASE_URL: databaseUrl }, encoding: 'utf8' });
+  assert.match(out.trim(), /^1[4-9]$|^[2-9][0-9]$/);
+});
