@@ -12,6 +12,16 @@ case "${1:-}" in
       rollback) [[ $# -le 3 ]] || exit 2; exec sudo bash ./scripts/rollback.sh "${@:3}" ;;
       admin)
         sudo test -x /opt/getitall-platform/current/bin/admin || { echo 'Run bash ./getitall platform update first.' >&2; exit 1; }
+        if [[ "${3:-}" == set-login ]]; then
+          # Ask for the password twice without showing it; hand it over on standard input, never as an argument.
+          [[ $# == 5 ]] || { echo 'Usage: bash ./getitall platform admin set-login PHONE USER_ID' >&2; exit 2; }
+          sudo -v
+          IFS= read -rsp 'New password: ' password </dev/tty; printf '\n' >&2
+          IFS= read -rsp 'Repeat it: ' again </dev/tty; printf '\n' >&2
+          [[ "$password" == "$again" ]] || { echo 'The passwords differ.' >&2; exit 1; }
+          printf '%s' "$password" | sudo /opt/getitall-platform/current/bin/admin "${@:3}"
+          exit
+        fi
         exec sudo /opt/getitall-platform/current/bin/admin "${@:3}" ;;
       domain)
         # Publish the console and API on a domain through Caddy (HTTPS): platform domain HOST | platform domain remove HOST

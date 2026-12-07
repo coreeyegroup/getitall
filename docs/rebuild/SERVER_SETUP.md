@@ -87,28 +87,29 @@ package to install (`postgresql-client-<major>`).
 
 ```bash
 bash ./getitall platform admin bootstrap-owner "Your Full Name" 9876543210
+bash ./getitall platform admin set-login 9876543210 your.user.id      # asks for your password twice (12+ characters)
 ```
 
 Then open the console at its domain, for example `https://console.getitall.in/console/` (section 7 publishes it).
 Before a domain is set up, an SSH tunnel from your own computer works too (use the server's IP address or a name
 your computer can resolve): `ssh -L 18990:127.0.0.1:18990 coreeye@SERVER_IP`, then `http://localhost:18990/console/`.
 
-Enter your mobile number and press **Send code**. Until an SMS provider is connected (section 4b), get the code on
-the server and type it in within 5 minutes:
-
-```bash
-bash ./getitall platform admin login-code 9876543210
-```
+Log in with your **user ID and password** (0.21.0: the main login method, DEC-32). Login with a mobile code stays
+available as the setting **Log in with a mobile code** (off until an SMS provider is connected, section 4b); email
+login comes later. If every method is switched off, user ID login stays on so nobody is locked out.
 
 The first time, the console shows a QR code: scan it with an authenticator app (Google Authenticator, Microsoft
 Authenticator, 1Password) and enter the 6 digits it shows; afterwards enter a fresh 6-digit code at every login.
-The same steps work through the API for other clients (`POST /api/v1/auth/otp/verify`, `/auth/mfa/enrol`,
-`/auth/mfa/verify`). Other server-only commands:
+Staff get their user ID from an administrator (People and access › Set user ID, with a first password they must
+replace at their first login). Forgotten password: an administrator uses **Reset password** there, or on the
+server `bash ./getitall platform admin set-login PHONE USER_ID`. The same steps work through the API for other
+clients (`POST /api/v1/auth/password/login`, `/auth/mfa/enrol`, `/auth/mfa/verify`). Other server-only commands:
 
 ```bash
 bash ./getitall platform admin staff                               # who holds which role
 bash ./getitall platform admin grant 9876500000 platform_admin     # break-glass grant (audited); normally use approvals
 bash ./getitall platform admin reset-mfa 9876543210                # lost authenticator
+bash ./getitall platform admin login-code 9876543210               # a mobile code, only when that method is on
 ```
 
 A second person is needed for every grant, role-permission change and risky setting (maker-checker). Add your

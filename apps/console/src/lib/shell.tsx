@@ -56,7 +56,7 @@ export function Shell({ title, actions, children }: { title: string; actions?: R
     window.addEventListener('getitall:logged-out', toLogin);
     window.addEventListener('getitall:mfa-required', toLogin);
     api.get<Me>('/auth/me').then((who) => {
-      if (who.staff && who.mfa.required && !who.mfa.verified) toLogin();
+      if ((who.staff && who.mfa.required && !who.mfa.verified) || who.passwordChangeRequired) toLogin();
       else setMe(who);
     }, (problem) => (problem instanceof Problem && problem.status === 401 ? toLogin() : setError(problem)));
     return () => { window.removeEventListener('getitall:logged-out', toLogin); window.removeEventListener('getitall:mfa-required', toLogin); };
@@ -112,6 +112,7 @@ export function Shell({ title, actions, children }: { title: string; actions?: R
             <Search />
             <div className="who">
               <span>{state.me.person.name}</span>
+              <Link href="/account/">Change password</Link>
               <button type="button" className="ghost" onClick={logout}>Log out</button>
             </div>
           </header>

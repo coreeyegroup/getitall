@@ -4,6 +4,27 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.21.0] · 2026-12-07 · Agent: Claude
+- Login by **user ID and password** is now the main method (owner direction; DEC-32, MW-14). Mobile-code login
+  stays built but is switched off by default (setting "Log in with a mobile code"); email login is planned. User ID
+  login stays on whenever every method is off, so nobody is locked out. The staff authenticator is unchanged.
+  - Passwords: scrypt hashes (migration 003, new table `identity.password_credentials`), minimum length, lock after
+    wrong passwords and lock time as settings; unknown user IDs answer like wrong passwords; threat T20.
+  - Server: `bash ./getitall platform admin set-login PHONE USER_ID` asks for the password twice (hidden) and sets
+    it; `admin staff` shows user IDs; `admin login-code` explains when mobile codes are off.
+  - Console: user ID login page (mobile code link only when that method is on); "Change password" for everyone;
+    People and access › Set user ID / Reset password gives a first password that must be replaced at first login
+    (after the authenticator), ending the person's sessions. For someone who holds a role and has logged in before,
+    a password reset or authenticator reset waits for a second administrator (one administrator cannot take over another);
+    the risky setting `identity.recovery.second_person_required` (on by default) lets the owner switch that off.
+    Every credential reset, including the server command, ends the person's existing sessions.
+  - API: `GET /auth/methods`, `POST /auth/password/login`, `POST /auth/password/change`,
+    `PUT /identity/people/{id}/login`; new error codes `login_method_disabled`, `password_change_required`.
+- Verified: 39 API tests (new: user ID login, lockout, admin-set passwords, methods switch and failsafe, the server
+  command; scrypt and password rules), browser test now logs in three people by user ID (two replace an
+  administrator-set password), lint, types, smoke, both release checks.
+- Not verified: on core-node (owner runs the update and `set-login` below).
+
 ## [0.20.1] · 2026-12-07 · Agent: Claude
 - Fix: the pre-migration backup failed on core-node with `could not translate host name "…@127.0.0.1"` after the
   database password was changed to one containing "@". The application accepted the URL, but pg_dump reads the

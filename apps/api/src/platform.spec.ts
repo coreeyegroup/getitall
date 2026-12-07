@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { INestApplication } from '@nestjs/common';
-import { createPool, migrate, resetTestDatabase } from '@getitall/db';
+import { createPool, migrate, resetTestDatabase, uuidv7 } from '@getitall/db';
 import { loadEnv } from '@getitall/env';
 import { createApp } from './main';
 import { memoryOutbox } from './messaging/messaging.service';
@@ -65,6 +65,8 @@ before(async () => {
   const pool = createPool(databaseUrl, 'test-setup');
   await resetTestDatabase(pool);
   await migrate(pool, join(root, 'db', 'migrations'));
+  // Most of these tests log in with mobile codes, which are off by default since 0.21.0 (user ID is the main method).
+  await pool.query(`insert into settings.values (id, key, kind, value, note) values ($1, 'identity.login.phone_code_enabled', 'set', 'true', 'tests')`, [uuidv7()]);
   await pool.end();
   app = await createApp(loadEnv(vars), release, { consoleDir: null });
   await app.listen(0, '127.0.0.1');
@@ -280,4 +282,88 @@ test('console session cookie: HttpOnly, never readable as a token, and changes n
   assert.match(logout.headers.get('set-cookie') ?? '', /^getitall_session=; Path=\/api\/v1; Max-Age=0; HttpOnly; SameSite=Strict$/);
   assert.equal((await send('GET', '/auth/me')).status, 401, 'the session ended on the server too');
   assert.equal((await call(null, 'POST', '/auth/otp/verify', { phone, code: '123456', session: 'token' })).status, 400);
+});
+
+test('user ID login: methods switch, passwords, lockout, admin-set passwords must be replaced', { skip, timeout: 120_000 }, async () => {
+  const pool = createPool(databaseUrl!, 'test-password');
+  const setting = (key: string, value: unknown) => pool.query(`insert into settings.values (id, key, kind, value, note) values ($1, $2, 'set', $3, 'tests')`, [uuidv7(), key, JSON.stringify(value)]);
+  const admin2 = (args: string[], input: string) => execFileSync(process.execPath, [join(__dirname, 'admin.js'), ...args], {
+    env: { ...process.env, ...vars, GETITALL_RELEASE_DIR: root }, encoding: 'utf8', input,
+  });
+  try {
+    assert.deepEqual((await ok(call(null, 'GET', '/auth/methods'))), { userId: true, phoneCode: true, email: false });
+
+    // The owner sets their own user ID and password on the server (password on standard input).
+    const ownerPhone = '+919000000001';
+    assert.throws(() => admin2(['set-login', ownerPhone, 'owner'], 'short'), /Password must be at least 12 characters/);
+    assert.match(admin2(['set-login', ownerPhone, 'Owner'], 'a long boss passphrase'), /user ID owner/);
+    const wrong = await call(null, 'POST', '/auth/password/login', { loginId: 'owner', password: 'not the passphrase' });
+    const unknown = await call(null, 'POST', '/auth/password/login', { loginId: 'nobody-here', password: 'not the passphrase' });
+    assert.deepEqual([wrong.status, unknown.status, wrong.body.detail], [401, 401, unknown.body.detail], 'unknown user IDs look the same as wrong passwords');
+    const session = await ok(call(null, 'POST', '/auth/password/login', { loginId: ' OWNER ', password: 'a long boss passphrase' }));
+    assert.deepEqual([session.mfa.required, session.mfa.enrolled, session.passwordChangeRequired], [true, true, false]);
+    assert.equal((await call(session.token, 'GET', '/geography/nodes')).status, 403, 'the authenticator is still required');
+    const secret = secrets.get(ownerPhone)!;
+    await ok(call(session.token, 'POST', '/auth/mfa/verify', { code: codeAt(secret, currentStep() + 1) }));
+    assert.equal((await ok(call(session.token, 'GET', '/auth/me'))).loginId, 'owner');
+
+    // An administrator sets someone's user ID: they must replace the password (after their second factor).
+    const person = await ok(call(session.token, 'POST', '/identity/people', { name: 'Password Person', phone: '9555555555' }), 201);
+    assert.equal((await call(session.token, 'PUT', `/identity/people/${session.person.id}/login`, { loginId: 'ownertwo', password: 'another long passphrase' })).status, 400, 'not for yourself');
+    await ok(call(session.token, 'PUT', `/identity/people/${person.id}/login`, { loginId: 'pw.person', password: 'temporary passphrase 1' }));
+    assert.equal((await call(session.token, 'PUT', `/identity/people/${person.id}/login`, { loginId: 'owner', password: 'temporary passphrase 1' })).status, 409, 'user IDs are unique');
+    const first = await ok(call(null, 'POST', '/auth/password/login', { loginId: 'pw.person', password: 'temporary passphrase 1' }));
+    assert.equal(first.passwordChangeRequired, true);
+    assert.equal((await call(first.token, 'GET', '/geography/nodes')).body.code, 'password_change_required');
+    assert.equal((await call(first.token, 'POST', '/auth/password/change', { currentPassword: 'temporary passphrase 1', newPassword: 'short' })).status, 400);
+    assert.equal((await call(first.token, 'POST', '/auth/password/change', { currentPassword: 'wrong one entirely', newPassword: 'my own passphrase 22' })).status, 401);
+    await ok(call(first.token, 'POST', '/auth/password/change', { currentPassword: 'temporary passphrase 1', newPassword: 'my own passphrase 22' }));
+    assert.equal((await call(first.token, 'GET', '/geography/nodes')).status, 200, 'free to work after choosing a password');
+
+    // Any reset of credentials, from the server too, ends the person's existing sessions.
+    assert.match(admin2(['set-login', '9555555555', 'pw.person'], 'my own passphrase 22'), /user ID pw.person/);
+    assert.equal((await call(first.token, 'GET', '/auth/me')).status, 401, 'a session must not outlive a password reset');
+
+    // Recovering someone who holds a role (password or authenticator) needs a second person.
+    const raviId = (await pool.query(`select id from identity.persons where phone = '+919000000003'`)).rows[0].id;
+    const passwordReset = await ok(call(session.token, 'PUT', `/identity/people/${raviId}/login`, { loginId: 'ravi', password: 'temporary passphrase 3' }));
+    const factorReset = await ok(call(session.token, 'POST', `/identity/people/${raviId}/mfa-reset`));
+    assert.deepEqual([passwordReset.approvalRequired, factorReset.approvalRequired], [true, true]);
+    assert.equal((await call(null, 'POST', '/auth/password/login', { loginId: 'ravi', password: 'temporary passphrase 3' })).status, 401, 'nothing changes before approval');
+    assert.equal((await pool.query(`select count(*)::int as n from identity.totp_factors where person_id = $1`, [raviId])).rows[0].n, 1);
+    assert.equal((await call(session.token, 'POST', `/approvals/${passwordReset.approvalId}/approve`, {})).body.code, 'maker_cannot_check');
+    await ok(call(null, 'POST', '/auth/otp/request', { phone: '+919000000002' }), 202);
+    const asha = await ok(call(null, 'POST', '/auth/otp/verify', { phone: '+919000000002', code: memoryOutbox.filter((m) => m.to === '+919000000002').at(-1)!.params.code }));
+    await ok(call(asha.token, 'POST', '/auth/mfa/verify', { code: codeAt(secrets.get('+919000000002')!, currentStep() + 1) }));
+    await ok(call(asha.token, 'POST', `/approvals/${passwordReset.approvalId}/approve`, {}));
+    await ok(call(asha.token, 'POST', `/approvals/${factorReset.approvalId}/approve`, {}));
+    const recovered = await ok(call(null, 'POST', '/auth/password/login', { loginId: 'ravi', password: 'temporary passphrase 3' }));
+    assert.deepEqual([recovered.passwordChangeRequired, recovered.mfa.enrolled], [true, false]);
+    // The owner can switch that off (a risky setting): then one administrator resets at once.
+    await setting('identity.recovery.second_person_required', false);
+    const direct = await ok(call(session.token, 'PUT', `/identity/people/${raviId}/login`, { loginId: 'ravi', password: 'temporary passphrase 4' }));
+    assert.deepEqual([direct.approvalRequired, direct.loginId], [undefined, 'ravi']);
+    assert.equal((await call(recovered.token, 'GET', '/auth/me')).status, 401, 'the reset ended the session');
+    await setting('identity.recovery.second_person_required', true);
+
+    // Wrong passwords lock the user ID for the lock time, even for the right password.
+    await setting('identity.password.max_failures', 3);
+    for (let i = 0; i < 2; i++) assert.equal((await call(null, 'POST', '/auth/password/login', { loginId: 'pw.person', password: 'nope nope nope' })).status, 401);
+    assert.equal((await call(null, 'POST', '/auth/password/login', { loginId: 'pw.person', password: 'nope nope nope' })).status, 429);
+    assert.equal((await call(null, 'POST', '/auth/password/login', { loginId: 'pw.person', password: 'my own passphrase 22' })).status, 429);
+    await pool.query(`update identity.password_credentials set locked_until = null where login_id = 'pw.person'`);
+    await ok(call(null, 'POST', '/auth/password/login', { loginId: 'pw.person', password: 'my own passphrase 22' }));
+
+    // Methods are settings: mobile codes off refuses them; switching every method off keeps user ID on.
+    await setting('identity.login.phone_code_enabled', false);
+    assert.equal((await call(null, 'POST', '/auth/otp/request', { phone: '9555555555' })).body.code, 'login_method_disabled');
+    assert.throws(() => admin('login-code', '9555555555'), /mobile code is switched off/);
+    await setting('identity.login.user_id_enabled', false);
+    assert.deepEqual(await ok(call(null, 'GET', '/auth/methods')), { userId: true, phoneCode: false, email: false }, 'never locked out');
+    await setting('identity.login.phone_code_enabled', true);
+    assert.equal((await call(null, 'POST', '/auth/password/login', { loginId: 'pw.person', password: 'my own passphrase 22' })).body.code, 'login_method_disabled');
+    await setting('identity.login.user_id_enabled', true);
+  } finally {
+    await pool.end();
+  }
 });

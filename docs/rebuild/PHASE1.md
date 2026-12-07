@@ -11,7 +11,9 @@ passes by clicking (`scripts/browser.mjs`). Phase 1 is complete in code; what re
 
 | Deliverable | State in 0.20.0 | Where |
 |---|---|---|
-| Login: phone one-time codes | Done: 6-digit codes, lifetime, wrong-guess lock and request limits from settings; same answer for every number; customer self sign-up switch | `apps/api/src/identity/auth.service.ts` |
+| Login: user ID and password (main method, 0.21.0) | Done: scrypt hashes, lock after wrong passwords (settings), same answer for unknown user IDs, administrator-set first passwords must be replaced, change password, server command `admin set-login`; login methods are settings with user ID as the failsafe (DEC-32) | `identity/auth.service.ts`, `identity/password.ts`, migration 003 |
+| Login: email | Not started: planned as a further method behind its own setting | — |
+| Login: phone one-time codes (off by default since 0.21.0) | Done: 6-digit codes, lifetime, wrong-guess lock and request limits from settings; same answer for every number; customer self sign-up switch | `apps/api/src/identity/auth.service.ts` |
 | Sessions | Done: opaque tokens (only SHA-256 stored), staff and customer lifetimes, logout, ended when a person is disabled | same |
 | Staff two-factor | Done: authenticator apps (RFC 6238), secrets encrypted with AES-256-GCM, codes single-use, lock after repeated wrong codes (all sessions end), admin reset | `identity/totp.ts` |
 | Staff single sign-on (OpenID Connect, Keycloak) | Not started: kept as the ADR 0004 option for when Core Eye has a company identity provider (DEC-29) | — |

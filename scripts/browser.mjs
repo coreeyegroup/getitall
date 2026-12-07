@@ -3,9 +3,10 @@
  * Browser test of the console: the Phase 1 exit gate done the way an admin does it, by clicking.
  *
  * Why it exists: unit tests prove the API; this proves a person can run the platform from the console without a
- *   developer: log in with a phone code and an authenticator, add places and people, request a role, have a second
+ *   developer: log in with a user ID, password and authenticator, add places and people, give them user IDs, request a role, have a second
  *   person approve it, change a setting and find it all in the audit log.
- * Purpose: reset a disposable test database, migrate, bootstrap the owner with the admin command line, start the
+ * Purpose: reset a disposable test database, migrate, bootstrap the owner and set their user ID with the admin
+ *   command line, start the
  *   built API (which serves the built console), and drive Chromium through the screens. Fails on any browser console
  *   error (including Content-Security-Policy violations). SCREENSHOT_DIR=path keeps a screenshot of each screen.
  * Must never: run without GETITALL_TEST_DATABASE_URL naming a database with "test" in its name, or use real numbers.
@@ -36,13 +37,13 @@ const env = {
   GETITALL_SECRET_KEY: Buffer.alloc(32, 9).toString('base64'), MESSAGING_PROVIDER: 'log', GETITALL_RELEASE_DIR: ROOT, GETITALL_REVISION: 'browser',
 };
 const admin = (...args) => execFileSync(process.execPath, [join(ROOT, 'apps/api/dist/admin.js'), ...args], { env, encoding: 'utf8' });
-const loginCode = (phone) => /Login code (\d{6})/.exec(admin('login-code', phone))[1];
 
 const pool = createPool(databaseUrl, 'browser-setup');
 await resetTestDatabase(pool);
 await migrate(pool, join(ROOT, 'db', 'migrations'));
 await pool.end();
 admin('bootstrap-owner', 'Owner One', '9000000001');
+execFileSync(process.execPath, [join(ROOT, 'apps/api/dist/admin.js'), 'set-login', '9000000001', 'owner.one'], { env, input: 'boss passphrase 0001' });
 
 const api = spawn(process.execPath, [join(ROOT, 'apps/api/dist/main.js')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let apiLog = '';
@@ -68,26 +69,47 @@ async function newPage() {
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: join(shots, `${String(++step).padStart(2, '0')}-${name}.png`), fullPage: true }); };
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 
-/** Phone code, then the authenticator (enrolling on first login); returns the page on the console home. */
-async function logIn(page, phone, name) {
+/**
+ * User ID and password, then the authenticator (enrolling on first login), then a new password when an administrator
+ * chose the first one; returns the page on the console home.
+ */
+async function logIn(page, loginId, password, name, newPassword) {
   await page.goto(`${base}/`);
   await page.waitForURL('**/console/login/');
-  await page.getByLabel('Mobile number').fill(phone);
-  await page.getByRole('button', { name: 'Send code' }).click();
-  await page.getByLabel('Login code').fill(loginCode(phone));
-  await shot(page, `login-code-${phone.slice(-1)}`);
+  await page.getByLabel('User ID').fill(loginId);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await shot(page, `login-${loginId}`);
   await page.getByRole('button', { name: 'Log in' }).click();
   const secret = await page.getByTestId('mfa-secret').textContent();
-  await shot(page, `authenticator-${phone.slice(-1)}`);
+  await shot(page, `authenticator-${loginId}`);
   await page.getByLabel('Code from the app').fill(codeAt(secret, currentStep()));
   await page.getByRole('button', { name: 'Confirm' }).click();
+  if (newPassword) {
+    await page.getByLabel('Current password').fill(password);
+    await page.getByLabel('New password', { exact: true }).fill(newPassword);
+    await page.getByLabel('Repeat the new password').fill(newPassword);
+    await shot(page, `new-password-${loginId}`);
+    await page.getByRole('button', { name: 'Save and continue' }).click();
+  }
   await page.waitForURL(`${base}/console/`);
   await page.getByText(name, { exact: true }).first().waitFor();
 }
 
+/** On People and access, an administrator gives a person a user ID and a first password. */
+async function setLogin(page, name, loginId, password) {
+  await page.getByRole('cell', { name, exact: true }).click();
+  await page.getByRole('heading', { name, exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Set user ID' }).click();
+  const dialog = page.locator('dialog[open]');
+  await dialog.getByLabel('User ID').fill(loginId);
+  await dialog.getByLabel('First password').fill(password);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await page.getByText(`User ID ${loginId} set.`).waitFor();
+}
+
 try {
   const owner = await newPage();
-  await logIn(owner, '9000000001', 'Owner One');
+  await logIn(owner, 'owner.one', 'boss passphrase 0001', 'Owner One');
   await shot(owner, 'home');
 
   // Places: India › Karnataka › Bengaluru › HSR Layout (with pincodes).
@@ -123,6 +145,8 @@ try {
     await owner.getByRole('heading', { name, exact: true }).waitFor();
   }
   admin('grant', '9000000003', 'platform_admin');
+  await setLogin(owner, 'Second Admin', 'second.admin', 'first passphrase 0003');
+  await setLogin(owner, 'City Lead', 'city.lead', 'first passphrase 0002');
   await owner.getByRole('cell', { name: 'City Lead' }).click();
   await owner.getByRole('button', { name: 'Give a role' }).click();
   const grant = owner.locator('dialog[open]');
@@ -147,7 +171,8 @@ try {
   await dialog.getByLabel('Why (kept in the history)').fill('browser test');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await owner.getByText('One-time code lifetime: changed.').waitFor();
-  check((await row('One-time code lifetime').textContent()).includes('420 seconds'), 'the new value should show');
+  // The notice shows at once; the table reloads just after, so wait for the new value rather than reading it once.
+  await row('One-time code lifetime').getByText('420 seconds').waitFor({ timeout: 10_000 });
   await row('Wrong code attempts').getByRole('button', { name: 'Change' }).click();
   dialog = owner.locator('dialog[open]');
   await dialog.getByLabel('New value').fill('4');
@@ -157,7 +182,7 @@ try {
 
   // A second person approves both requests.
   const checker = await newPage();
-  await logIn(checker, '9000000003', 'Second Admin');
+  await logIn(checker, 'second.admin', 'first passphrase 0003', 'Second Admin', 'my own passphrase 0003');
   await checker.getByRole('navigation').getByRole('link', { name: /Approvals/ }).click();
   for (const summary of [/City Lead as City manager/, /Wrong code attempts/]) {
     await checker.getByRole('cell', { name: summary }).click();
@@ -188,7 +213,7 @@ try {
 
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
-  await logIn(lead, '9000000002', 'City Lead');
+  await logIn(lead, 'city.lead', 'first passphrase 0002', 'City Lead', 'my own passphrase 0002');
   await lead.getByRole('navigation').getByRole('link', { name: 'Places' }).click();
   await lead.getByRole('link', { name: 'Bengaluru' }).click();
   await lead.getByRole('heading', { name: 'Bengaluru', exact: true }).waitFor();
