@@ -136,6 +136,24 @@ export class SettingsService implements OnModuleInit {
     });
   }
 
+  /**
+   * Break-glass change from the server command line (shell access is the trust anchor): applied at once, without a
+   * second person, and audited as such. For when the only administrator must change a risky setting.
+   */
+  async changeFromServer(meta: RequestMeta, change: { key: string; scopeNodeId: string | null; value: unknown }) {
+    const def = settingDefinition(change.key);
+    if (!def) throw badRequest(`No setting ${change.key}.`);
+    const problem = valueProblem(def, change.value);
+    if (problem) throw badRequest(`value ${problem}.`, [{ field: 'value', message: problem }]);
+    return this.db.tx(async (client) => {
+      const level = await this.scopeLevel(client, change.scopeNodeId);
+      if (!def.scopes.includes(level)) throw badRequest(`${def.label} can be set at: ${def.scopes.join(', ')}; not at a ${level}.`);
+      return this.apply(client, { system: 'system:cli' }, meta, {
+        key: change.key, scopeNodeId: change.scopeNodeId, value: change.value, reset: false, validFrom: new Date().toISOString(), note: 'break-glass: server command line',
+      }, null);
+    });
+  }
+
   private async apply(client: PoolClient, actor: AnyActor, meta: RequestMeta, change: StoredChange, approval: ApprovalRequest | null) {
     // Rows are never edited: a change or reset is a new row on the scope's timeline, so later schedules stay intact.
     const validFrom = new Date(change.validFrom) < new Date() ? new Date() : new Date(change.validFrom);

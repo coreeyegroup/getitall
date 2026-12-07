@@ -50,6 +50,8 @@ input[type="checkbox"] { width: auto; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-bottom: var(--gap); }
+.card.inset { background: var(--wash); padding: 12px; }
+.checks.inline { display: flex; flex-wrap: wrap; gap: 12px; }
 .grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .split { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
 .stat b { display: block; font-size: 1.6rem; }

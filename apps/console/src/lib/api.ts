@@ -56,7 +56,7 @@ export interface Assignment { roleCode: string; level: string; scopeNodeId: stri
 export interface Me {
   person: { id: string; name: string };
   staff: boolean;
-  mfa: { required: boolean; enrolled: boolean; verified: boolean };
+  mfa: { required: boolean; enrolled: boolean; verified: boolean; requiredByPolicy: boolean };
   loginId: string | null;
   passwordChangeRequired: boolean;
   assignments: Assignment[];

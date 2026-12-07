@@ -1,14 +1,17 @@
 /**
- * My account: my user ID and changing my password.
+ * My account: my user ID, changing my password, and my authenticator.
  *
- * Why it exists: people must be able to change their own password at any time; doing so ends their other sessions.
- * Purpose: show the user ID; change the password with the current one (/auth/password/change).
+ * Why it exists: people must be able to change their own password at any time (their other sessions end), and to
+ *   choose a second factor for themselves when it is optional (0.22.0).
+ * Purpose: show the user ID; change the password with the current one (/auth/password/change); set up an
+ *   authenticator (/auth/mfa/enrol, /auth/mfa/verify) or remove it with a current code (/auth/mfa/remove).
  * Must never: show or keep a password after saving.
- * Dependencies: ../../lib/*. Consumers: every signed-in person.
+ * Dependencies: qrcode, ../../lib/*. Consumers: every signed-in person.
  */
 'use client';
-import { useState, type FormEvent } from 'react';
-import { api } from '../../lib/api';
+import QRCode from 'qrcode';
+import { useEffect, useState, type FormEvent } from 'react';
+import { api, type Me } from '../../lib/api';
 import { Shell, useConsole } from '../../lib/shell';
 import { ErrorNote, Field, useAction } from '../../lib/ui';
 
@@ -40,6 +43,62 @@ function Account() {
           <button disabled={busy}>Change password</button>
         </form>
       ) : <p className="muted">You have no user ID yet. Ask an administrator to set one.</p>}
+      <Authenticator />
     </div>
+  );
+}
+
+/** Set up or remove my authenticator. Once set up it is asked at every login. */
+function Authenticator() {
+  const [mfa, setMfa] = useState<Me['mfa'] | null>(null);
+  const [enrolment, setEnrolment] = useState<{ secret: string; qr: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+  const refresh = () => api.get<Me>('/auth/me').then((me) => setMfa(me.mfa));
+  useEffect(() => { void refresh(); }, []);
+  if (mfa === null) return null;
+  const start = () => void run(async () => {
+    const result = await api.post<{ secret: string; otpauthUri: string }>('/auth/mfa/enrol');
+    setEnrolment({ secret: result.secret, qr: await QRCode.toDataURL(result.otpauthUri, { margin: 1, width: 400 }) });
+  });
+  const confirm = (e: FormEvent) => {
+    e.preventDefault();
+    void run(() => api.post('/auth/mfa/verify', { code }), () => { setEnrolment(null); setCode(''); setNotice('Authenticator set up. It will be asked at every login.'); void refresh(); });
+  };
+  const remove = (e: FormEvent) => {
+    e.preventDefault();
+    void run(() => api.post('/auth/mfa/remove', { code }), () => { setCode(''); setNotice('Authenticator removed. Your other sessions were logged out.'); void refresh(); });
+  };
+  return (
+    <section style={{ marginTop: 18 }}>
+      <h2>Authenticator app</h2>
+      {notice ? <p className="notice">{notice}</p> : null}
+      {mfa.enrolled ? (
+        mfa.requiredByPolicy ? <p className="muted">Set up. Your role requires it, so it cannot be removed here.</p> : (
+          <form onSubmit={remove}>
+            <p className="muted">Set up and asked at every login. To remove it, enter a current code from the app.</p>
+            <Field label="Code from the app"><input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" value={code} onChange={(e) => setCode(e.target.value)} required /></Field>
+            <ErrorNote error={error} />
+            <button className="danger" disabled={busy}>Remove authenticator</button>
+          </form>
+        )
+      ) : enrolment ? (
+        <form onSubmit={confirm}>
+          <p>Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password), then enter the 6 digits it shows.</p>
+          <img className="qr" src={enrolment.qr} alt="Authenticator QR code" />
+          <p className="muted">Can’t scan? Enter this key in the app: <code data-testid="mfa-secret">{enrolment.secret}</code></p>
+          <Field label="Code from the app"><input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" value={code} onChange={(e) => setCode(e.target.value)} required /></Field>
+          <ErrorNote error={error} />
+          <button disabled={busy}>Confirm</button>
+        </form>
+      ) : (
+        <>
+          <p className="muted">Optional. With an authenticator, a stolen password alone cannot open your account.</p>
+          <ErrorNote error={error} />
+          <button className="secondary" disabled={busy} onClick={start}>Set up an authenticator</button>
+        </>
+      )}
+    </section>
   );
 }

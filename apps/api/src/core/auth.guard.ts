@@ -2,10 +2,10 @@
  * Global authentication guard: every route needs a valid session unless marked @Public().
  *
  * Why it exists: no hidden or forgotten route may skip login (AGENTS.md: "no bypass, no hidden admin routes");
- *   staff must pass the second factor before touching data when the setting requires it.
+ *   people must pass the second factor before touching data when they set one up or a setting requires it.
  * Purpose: read `Authorization: Bearer <token>` (apps) or the console's HttpOnly session cookie, resolve the actor,
- *   attach it to the request; refuse cookie requests that change data without the console header (CSRF); refuse staff
- *   without a verified second factor except on routes marked @AllowPendingMfa(); then refuse people who must replace
+ *   attach it to the request; refuse cookie requests that change data without the console header (CSRF); refuse people
+ *   who need the second factor and have not passed it except on routes marked @AllowPendingMfa(); then refuse people who must replace
  *   a password someone else set, except on routes marked @AllowPasswordChange().
  * Must never: accept tokens from query strings, accept the cookie for a state-changing request without the console
  *   header, or let an error grant access.
@@ -39,7 +39,7 @@ export class AuthGuard implements CanActivate {
     if (!actor) throw unauthorised('Your session has expired. Log in again.');
     request.actor = actor;
     if (this.reflector.getAllAndOverride<boolean>(PENDING_MFA_ROUTE, targets)) return true;
-    if (actor.isStaff && !actor.mfaVerified && (await this.auth.staffMfaRequired())) {
+    if (!actor.mfaVerified && (await this.auth.mfaRequiredFor(actor))) {
       throw forbidden('Confirm the code from your authenticator app first.', 'mfa_required');
     }
     if (actor.passwordChangeRequired && !this.reflector.getAllAndOverride<boolean>(PASSWORD_CHANGE_ROUTE, targets)) {

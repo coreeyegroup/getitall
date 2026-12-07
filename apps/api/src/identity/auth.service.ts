@@ -147,7 +147,7 @@ export class AuthService implements OnModuleInit {
       await this.audit.write(client, { personId: person.id, name: person.name, sessionId, assignments, isStaff, mfaVerified: false }, meta, {
         action: 'identity.session.created', subjectType: 'identity.person', subjectId: person.id, detail: { sessionId, method },
       });
-      const mfa = await this.mfaState(client, person.id, isStaff);
+      const mfa = await this.mfaState(client, person.id, isStaff, assignments.map((a) => a.roleCode));
       const passwordChangeRequired = !!(await client.query(`select must_change from identity.password_credentials where person_id = $1`, [person.id])).rows[0]?.must_change;
       return { token, expiresAt: rows[0].expires_at as Date, person: { id: person.id, name: person.name }, mfa, passwordChangeRequired };
   }
@@ -278,10 +278,21 @@ export class AuthService implements OnModuleInit {
     return { changed: true };
   }
 
-  private async mfaState(db: import('pg').PoolClient | import('pg').Pool, personId: string, isStaff: boolean) {
-    const required = isStaff && (await this.settings.value<boolean>('identity.staff_mfa_required', null, db));
+  /**
+   * Whether this person must pass the authenticator (0.22.0: optional by default). It is required when they set one up
+   * themselves, when staff must all use one (setting), or when they hold a role listed as needing one (setting).
+   */
+  private async mfaState(db: import('pg').PoolClient | import('pg').Pool, personId: string, isStaff: boolean, roleCodes: readonly string[]) {
     const factor = (await db.query(`select confirmed_at from identity.totp_factors where person_id = $1`, [personId])).rows[0];
-    return { required, enrolled: !!factor?.confirmed_at };
+    const enrolled = !!factor?.confirmed_at;
+    const policy = await this.mfaPolicy(isStaff, roleCodes, db);
+    return { required: enrolled || policy, enrolled, requiredByPolicy: policy };
+  }
+
+  private async mfaPolicy(isStaff: boolean, roleCodes: readonly string[], db: import('pg').PoolClient | import('pg').Pool = this.db.pool) {
+    if (isStaff && (await this.settings.value<boolean>('identity.staff_mfa_required', null, db))) return true;
+    const listed = (await this.settings.value<string>('identity.mfa_required_roles', null, db)).split(',').filter(Boolean);
+    return roleCodes.some((code) => listed.includes(code));
   }
 
   /** Resolves a bearer token to the actor, or null when it is unknown, expired, revoked or the person is disabled. */
@@ -290,23 +301,43 @@ export class AuthService implements OnModuleInit {
       `update identity.sessions s set last_seen_at = now() from identity.persons p
         where s.token_hash = $1 and s.revoked_at is null and s.expires_at > now() and p.id = s.person_id and p.status = 'active'
         returning s.id, s.person_id, s.mfa_verified, p.name,
-          coalesce((select c.must_change from identity.password_credentials c where c.person_id = p.id), false) as must_change`,
+          coalesce((select c.must_change from identity.password_credentials c where c.person_id = p.id), false) as must_change,
+          exists (select 1 from identity.totp_factors f where f.person_id = p.id and f.confirmed_at is not null) as mfa_enrolled`,
       [sha256(token)],
     );
     if (!rows.length) return null;
     const assignments = await this.access.assignmentsOf(rows[0].person_id);
     return {
       personId: rows[0].person_id, name: rows[0].name, sessionId: rows[0].id, assignments, isStaff: assignments.some((a) => !a.organisationId),
-      mfaVerified: rows[0].mfa_verified, passwordChangeRequired: rows[0].must_change,
+      mfaVerified: rows[0].mfa_verified, mfaEnrolled: rows[0].mfa_enrolled, passwordChangeRequired: rows[0].must_change,
     };
   }
 
-  async staffMfaRequired(): Promise<boolean> {
-    return this.settings.value<boolean>('identity.staff_mfa_required');
+  /** The guard's question: must this session pass the authenticator before using data? */
+  async mfaRequiredFor(actor: Actor): Promise<boolean> {
+    if (actor.mfaEnrolled) return true;
+    return this.mfaPolicy(actor.isStaff, actor.assignments.map((a) => a.roleCode));
+  }
+
+  /**
+   * Removes my own authenticator after a fresh code from it; refused when a setting or my role requires one (then an
+   * administrator resets it, with approval).
+   */
+  async removeOwnMfa(actor: Actor, meta: RequestMeta, code: string) {
+    if (await this.mfaPolicy(actor.isStaff, actor.assignments.map((a) => a.roleCode))) {
+      throw forbidden('An authenticator is required for your role, so it cannot be removed. An administrator can reset it if it is lost.', 'mfa_required_by_policy');
+    }
+    await this.verifyMfa(actor, meta, code);
+    return this.db.tx(async (client) => {
+      await client.query(`delete from identity.totp_factors where person_id = $1`, [actor.personId]);
+      await client.query(`update identity.sessions set revoked_at = now() where person_id = $1 and id <> $2 and revoked_at is null`, [actor.personId, actor.sessionId]);
+      await this.audit.write(client, actor, meta, { action: 'identity.mfa.removed_by_self', subjectType: 'identity.person', subjectId: actor.personId, detail: {} });
+      return { removed: true };
+    });
   }
 
   async me(actor: Actor) {
-    const mfa = await this.mfaState(this.db.pool, actor.personId, actor.isStaff);
+    const mfa = await this.mfaState(this.db.pool, actor.personId, actor.isStaff, actor.assignments.map((a) => a.roleCode));
     return {
       person: { id: actor.personId, name: actor.name },
       staff: actor.isStaff,

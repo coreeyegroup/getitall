@@ -39,7 +39,7 @@ export default function LoginPage() {
     setCode('');
     setPassword('');
     const me = await api.get<Me>('/auth/me');
-    if (me.staff && me.mfa.required && !me.mfa.verified) {
+    if (me.mfa.required && !me.mfa.verified) {
       if (me.mfa.enrolled) setStep('mfa'); else startEnrolment();
     } else if (me.passwordChangeRequired) {
       setStep('change');

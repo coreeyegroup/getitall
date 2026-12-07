@@ -65,7 +65,21 @@ export class Input {
     return value;
   }
 
-  uuid(field: string, required = false): string | undefined {
+  boolean(field: string): boolean | undefined {
+    const value = this.source[field];
+    if (value === undefined || value === null) return undefined;
+    if (typeof value === 'boolean') return value;
+    if (value === 'true' || value === 'false') return value === 'true';
+    return this.fail(field, 'must be true or false');
+  }
+
+  /** A whole number or explicit null (to clear a value); undefined when absent. */
+  nullableInteger(field: string, options: { min?: number; max?: number } = {}): number | null | undefined {
+    if (this.source[field] === null) return null;
+    return this.integer(field, options);
+  }
+
+    uuid(field: string, required = false): string | undefined {
     return this.string(field, { required, pattern: UUID, patternHint: 'must be an ID' });
   }
 
