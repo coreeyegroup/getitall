@@ -320,6 +320,26 @@ test('user ID login: methods switch, passwords, lockout, admin-set passwords mus
     await ok(call(first.token, 'POST', '/auth/password/change', { currentPassword: 'temporary passphrase 1', newPassword: 'my own passphrase 22' }));
     assert.equal((await call(first.token, 'GET', '/geography/nodes')).status, 200, 'free to work after choosing a password');
 
+    // Any reset of credentials, from the server too, ends the person's existing sessions.
+    assert.match(admin2(['set-login', '9555555555', 'pw.person'], 'my own passphrase 22'), /user ID pw.person/);
+    assert.equal((await call(first.token, 'GET', '/auth/me')).status, 401, 'a session must not outlive a password reset');
+
+    // Recovering someone who holds a role (password or authenticator) needs a second person.
+    const raviId = (await pool.query(`select id from identity.persons where phone = '+919000000003'`)).rows[0].id;
+    const passwordReset = await ok(call(session.token, 'PUT', `/identity/people/${raviId}/login`, { loginId: 'ravi', password: 'temporary passphrase 3' }));
+    const factorReset = await ok(call(session.token, 'POST', `/identity/people/${raviId}/mfa-reset`));
+    assert.deepEqual([passwordReset.approvalRequired, factorReset.approvalRequired], [true, true]);
+    assert.equal((await call(null, 'POST', '/auth/password/login', { loginId: 'ravi', password: 'temporary passphrase 3' })).status, 401, 'nothing changes before approval');
+    assert.equal((await pool.query(`select count(*)::int as n from identity.totp_factors where person_id = $1`, [raviId])).rows[0].n, 1);
+    assert.equal((await call(session.token, 'POST', `/approvals/${passwordReset.approvalId}/approve`, {})).body.code, 'maker_cannot_check');
+    await ok(call(null, 'POST', '/auth/otp/request', { phone: '+919000000002' }), 202);
+    const asha = await ok(call(null, 'POST', '/auth/otp/verify', { phone: '+919000000002', code: memoryOutbox.filter((m) => m.to === '+919000000002').at(-1)!.params.code }));
+    await ok(call(asha.token, 'POST', '/auth/mfa/verify', { code: codeAt(secrets.get('+919000000002')!, currentStep() + 1) }));
+    await ok(call(asha.token, 'POST', `/approvals/${passwordReset.approvalId}/approve`, {}));
+    await ok(call(asha.token, 'POST', `/approvals/${factorReset.approvalId}/approve`, {}));
+    const recovered = await ok(call(null, 'POST', '/auth/password/login', { loginId: 'ravi', password: 'temporary passphrase 3' }));
+    assert.deepEqual([recovered.passwordChangeRequired, recovered.mfa.enrolled], [true, false]);
+
     // Wrong passwords lock the user ID for the lock time, even for the right password.
     await setting('identity.password.max_failures', 3);
     for (let i = 0; i < 2; i++) assert.equal((await call(null, 'POST', '/auth/password/login', { loginId: 'pw.person', password: 'nope nope nope' })).status, 401);

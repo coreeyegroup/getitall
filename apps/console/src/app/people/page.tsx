@@ -79,7 +79,7 @@ function AddPerson({ onDone }: { onDone: (person: Person) => void }) {
 }
 
 function PersonCard({ id, onChanged }: { id: string; onChanged: () => void }) {
-  const { me } = useConsole();
+  const { me, reloadApprovals } = useConsole();
   const person = useLoad(() => api.get<PersonDetail>(`/identity/people/${id}`), [id]);
   const [dialog, setDialog] = useState<'edit' | 'grant' | 'login' | null>(null);
   const action = useAction();
@@ -94,7 +94,12 @@ function PersonCard({ id, onChanged }: { id: string; onChanged: () => void }) {
     void action.run(() => api.patch(`/identity/people/${p.id}`, { version: p.version, status }), refresh);
   const resetMfa = () => {
     if (!window.confirm(`Remove ${p.name}'s authenticator? They set it up again at their next login.`)) return;
-    void action.run(() => api.post(`/identity/people/${p.id}/mfa-reset`), () => setNotice('Authenticator removed. They will set up a new one at their next login.'));
+    void action.run(() => api.post<{ approvalRequired?: boolean; summary?: string }>(`/identity/people/${p.id}/mfa-reset`), (r) => {
+      reloadApprovals();
+      setNotice(r.approvalRequired
+        ? `Sent for approval: ${r.summary}. Someone who holds a role needs a second person for this; another administrator approves it under Approvals.`
+        : 'Authenticator removed. They will set up a new one at their next login.');
+    });
   };
   const revoke = (a: PersonAssignment) => {
     if (!window.confirm(`Remove ${a.roleName} in ${a.scopeName ?? 'the whole platform'} from ${p.name} now?`)) return;
@@ -154,17 +159,22 @@ function PersonCard({ id, onChanged }: { id: string; onChanged: () => void }) {
 }
 
 function SetLogin({ person, onDone }: { person: PersonDetail; onDone: (message: string) => void }) {
+  const { reloadApprovals } = useConsole();
   const [form, setForm] = useState({ loginId: person.loginId ?? '', password: '' });
   const { busy, error, run } = useAction();
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void run(() => api.put<{ loginId: string }>(`/identity/people/${person.id}/login`, form), (r) =>
-      onDone(`User ID ${r.loginId} set. Give ${person.name} the first password privately; they choose their own at their first login.`));
+    void run(() => api.put<{ loginId?: string; approvalRequired?: boolean; summary?: string }>(`/identity/people/${person.id}/login`, form), (r) => {
+      reloadApprovals();
+      onDone(r.approvalRequired
+        ? `Sent for approval: ${r.summary}. Another administrator approves it under Approvals; then give ${person.name} the password privately.`
+        : `User ID ${r.loginId} set. Give ${person.name} the first password privately; they choose their own at their first login.`);
+    });
   };
   return (
     <form onSubmit={submit}>
       <Field label="User ID" hint="3 to 40 lower-case letters, digits, dots, dashes or underscores, starting with a letter"><input value={form.loginId} onChange={(e) => setForm({ ...form, loginId: e.target.value.toLowerCase() })} required autoCapitalize="none" spellCheck={false} /></Field>
-      <Field label="First password" hint="At least 12 characters. They must change it at their first login; their current sessions end now."><input type="text" autoComplete="off" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></Field>
+      <Field label="First password" hint="At least 12 characters. They must change it at their first login and their sessions end. For someone who holds a role and has logged in before, a second administrator must approve."><input type="text" autoComplete="off" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></Field>
       <ErrorNote error={error} />
       <button disabled={busy}>Save</button>
     </form>

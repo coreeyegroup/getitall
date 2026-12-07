@@ -12,10 +12,11 @@
  * Dependencies: core (db, access, errors, validate), settings, messaging, audit, totp, @getitall/env.
  *   Consumers: auth.controller, auth guard.
  */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { uuidv7 } from '@getitall/db';
 import type { RuntimeEnv } from '@getitall/env';
+import type { PoolClient } from 'pg';
 import { RUNTIME_ENV } from '../tokens';
 import type { Actor, RequestMeta } from '../core/actor';
 import { AccessService } from '../core/access.service';
@@ -24,6 +25,7 @@ import { badRequest, conflict, forbidden, tooMany, unauthorised, unavailable } f
 import { maskPhone } from '../core/validate';
 import { isSystem, type AnyActor } from '../core/actor';
 import { burnPasswordCheck, hashPassword, LOGIN_ID, passwordProblems, verifyPassword } from './password';
+import { ApprovalsService } from '../approvals/approvals.service';
 import { AuditService } from '../audit/audit.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { SettingsService } from '../settings/settings.service';
@@ -32,7 +34,7 @@ import * as totp from './totp';
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   constructor(
     @Inject(RUNTIME_ENV) private readonly env: RuntimeEnv,
     private readonly db: DbService,
@@ -40,7 +42,20 @@ export class AuthService {
     private readonly settings: SettingsService,
     private readonly messaging: MessagingService,
     private readonly audit: AuditService,
+    private readonly approvals: ApprovalsService,
   ) {}
+
+  onModuleInit(): void {
+    // Recovering an account that holds roles needs a second person, so one administrator cannot take over another.
+    this.approvals.register('identity.login.reset', async (client, request, checker, meta) => {
+      const p = request.payload as { personId: string; loginId: string; passwordHash: string };
+      return this.writeCredentials(client, checker, meta, p.personId, p.loginId, p.passwordHash, true, { makerId: request.makerId, approvalId: request.id });
+    });
+    this.approvals.register('identity.mfa.reset', async (client, request, checker, meta) => {
+      const p = request.payload as { personId: string };
+      return this.removeAuthenticator(client, checker, meta, p.personId, { makerId: request.makerId, approvalId: request.id });
+    });
+  }
 
   private key(): Buffer {
     if (!this.env.secretKey) throw unavailable('GETITALL_SECRET_KEY is not configured on this server.');
@@ -173,39 +188,77 @@ export class AuthService {
     return outcome.session;
   }
 
-  /**
-   * Sets a person's user ID and password. Someone else setting it (an administrator) makes the person choose a new
-   * password at next login and ends their sessions; the server command line sets the owner's own password.
-   */
-  async setCredentials(actor: AnyActor, meta: RequestMeta, personId: string, rawLoginId: string, password: string, options: { mustChange: boolean }) {
+  /** Checks a user ID and password against the rules and returns the normalised ID and the password's hash. */
+  private async checkCredentials(rawLoginId: string, password: string) {
     const loginId = rawLoginId.trim().toLowerCase();
     const problems: Array<{ field: string; message: string }> = [];
     if (!LOGIN_ID.test(loginId)) problems.push({ field: 'loginId', message: 'must be 3 to 40 lower-case letters, digits, dots, dashes or underscores, starting with a letter' });
     for (const message of passwordProblems(password, await this.settings.value<number>('identity.password.min_length'), loginId)) problems.push({ field: 'password', message });
     if (problems.length) throw badRequest('Some fields are invalid.', problems);
-    const hash = await hashPassword(password);
-    return this.db.tx(async (client) => {
-      const person = (await client.query(`select id, status from identity.persons where id = $1 for update`, [personId])).rows[0];
-      if (!person) throw badRequest('No such person.');
-      const taken = (await client.query(`select person_id from identity.password_credentials where login_id = $1 and person_id <> $2`, [loginId, personId])).rows[0];
-      if (taken) throw conflict(`The user ID ${loginId} is already taken.`, 'login_id_taken');
-      await client.query(
-        `insert into identity.password_credentials (person_id, login_id, password_hash, must_change, changed_by) values ($1, $2, $3, $4, $5)
-         on conflict (person_id) do update set login_id = excluded.login_id, password_hash = excluded.password_hash, must_change = excluded.must_change,
-           failed_attempts = 0, locked_until = null, changed_at = now(), changed_by = excluded.changed_by`,
-        [personId, loginId, hash, options.mustChange, isSystem(actor) ? null : actor.personId],
-      );
-      if (options.mustChange) await client.query(`update identity.sessions set revoked_at = now() where person_id = $1 and revoked_at is null`, [personId]);
-      await this.audit.write(client, actor, meta, { action: 'identity.password.set', subjectType: 'identity.person', subjectId: personId, detail: { loginId, mustChange: options.mustChange } });
-      return { personId, loginId, mustChange: options.mustChange };
-    });
+    return { loginId, hash: await hashPassword(password) };
   }
 
-  /** An administrator gives someone a user ID and a first password (they choose their own at next login). */
-  async adminSetCredentials(actor: Actor, meta: RequestMeta, personId: string, loginId: string, password: string) {
+  /** Stores a user ID and password hash and ends every session of that person (an old session must not outlive a reset). */
+  private async writeCredentials(client: PoolClient, actor: AnyActor, meta: RequestMeta, personId: string, loginId: string, hash: string, mustChange: boolean, extra: Record<string, unknown> = {}) {
+    const person = (await client.query(`select id from identity.persons where id = $1 for update`, [personId])).rows[0];
+    if (!person) throw badRequest('No such person.');
+    const taken = (await client.query(`select person_id from identity.password_credentials where login_id = $1 and person_id <> $2`, [loginId, personId])).rows[0];
+    if (taken) throw conflict(`The user ID ${loginId} is already taken.`, 'login_id_taken');
+    await client.query(
+      `insert into identity.password_credentials (person_id, login_id, password_hash, must_change, changed_by) values ($1, $2, $3, $4, $5)
+       on conflict (person_id) do update set login_id = excluded.login_id, password_hash = excluded.password_hash, must_change = excluded.must_change,
+         failed_attempts = 0, locked_until = null, changed_at = now(), changed_by = excluded.changed_by`,
+      [personId, loginId, hash, mustChange, isSystem(actor) ? null : actor.personId],
+    );
+    await client.query(`update identity.sessions set revoked_at = now() where person_id = $1 and revoked_at is null`, [personId]);
+    await this.audit.write(client, actor, meta, { action: 'identity.password.set', subjectType: 'identity.person', subjectId: personId, detail: { loginId, mustChange, ...extra } });
+    return { personId, loginId, mustChange };
+  }
+
+  private async removeAuthenticator(client: PoolClient, actor: AnyActor, meta: RequestMeta, personId: string, extra: Record<string, unknown> = {}) {
+    await client.query(`delete from identity.totp_factors where person_id = $1`, [personId]);
+    await client.query(`update identity.sessions set revoked_at = now() where person_id = $1 and revoked_at is null`, [personId]);
+    await this.audit.write(client, actor, meta, { action: 'identity.mfa.reset', subjectType: 'identity.person', subjectId: personId, detail: extra });
+    return { reset: true };
+  }
+
+  /**
+   * Sets a person's user ID and password at once and ends their sessions. Used by the server command line (the owner's
+   * own password, or recovery by someone with server access); the console goes through adminSetCredentials.
+   */
+  async setCredentials(actor: AnyActor, meta: RequestMeta, personId: string, rawLoginId: string, password: string, options: { mustChange: boolean }) {
+    const { loginId, hash } = await this.checkCredentials(rawLoginId, password);
+    return this.db.tx((client) => this.writeCredentials(client, actor, meta, personId, loginId, hash, options.mustChange));
+  }
+
+  /**
+   * An administrator gives someone a user ID and a first password (they choose their own at next login). Replacing
+   * the password of someone who already has a login or an authenticator and holds a role is a recovery: it waits for
+   * a second person, because a password plus an authenticator reset would otherwise let one administrator become
+   * another and approve their own requests.
+   */
+  async adminSetCredentials(actor: Actor, meta: RequestMeta, personId: string, rawLoginId: string, password: string) {
     if (!this.access.can(actor, 'identity:people:manage', { path: [] })) throw forbidden();
     if (personId === actor.personId) throw badRequest('Change your own password under "Change password".');
-    return this.setCredentials(actor, meta, personId, loginId, password, { mustChange: true });
+    const { loginId, hash } = await this.checkCredentials(rawLoginId, password);
+    return this.db.tx(async (client) => {
+      const person = (await client.query(
+        `select p.name, exists (select 1 from identity.password_credentials c where c.person_id = p.id) as has_login,
+                exists (select 1 from identity.totp_factors f where f.person_id = p.id and f.confirmed_at is not null) as has_factor
+           from identity.persons p where p.id = $1`,
+        [personId],
+      )).rows[0];
+      if (!person) throw badRequest('No such person.');
+      if ((person.has_login || person.has_factor) && (await this.access.assignmentsOf(personId, client)).length) {
+        const taken = (await client.query(`select 1 from identity.password_credentials where login_id = $1 and person_id <> $2`, [loginId, personId])).rows[0];
+        if (taken) throw conflict(`The user ID ${loginId} is already taken.`, 'login_id_taken');
+        return this.approvals.create(client, actor, meta, {
+          kind: 'identity.login.reset', summary: `Reset ${person.name}'s password (user ID ${loginId})`,
+          payload: { personId, loginId, passwordHash: hash }, scopeNodeId: null, requiredPermission: 'identity:people:manage',
+        });
+      }
+      return this.writeCredentials(client, actor, meta, personId, loginId, hash, true);
+    });
   }
 
   /** The signed-in person changes their own password; their other sessions end. */
@@ -348,14 +401,21 @@ export class AuthService {
   }
 
   /** Administrators reset a lost authenticator; the person enrols again at next login. */
+  /** Removes someone's authenticator. For a person who holds a role this waits for a second person (see adminSetCredentials). */
   async resetMfa(actor: Actor, meta: RequestMeta, personId: string) {
     if (!this.access.can(actor, 'identity:people:manage', { path: [] })) throw forbidden();
     if (personId === actor.personId) throw badRequest('Another administrator must reset your authenticator.');
     return this.db.tx(async (client) => {
-      await client.query(`delete from identity.totp_factors where person_id = $1`, [personId]);
-      await client.query(`update identity.sessions set revoked_at = now() where person_id = $1 and revoked_at is null`, [personId]);
-      await this.audit.write(client, actor, meta, { action: 'identity.mfa.reset', subjectType: 'identity.person', subjectId: personId, detail: {} });
-      return { reset: true };
+      const person = (await client.query(`select name from identity.persons where id = $1`, [personId])).rows[0];
+      if (!person) throw badRequest('No such person.');
+      if ((await this.access.assignmentsOf(personId, client)).length) {
+        return this.approvals.create(client, actor, meta, {
+          kind: 'identity.mfa.reset', summary: `Remove ${person.name}'s authenticator`,
+          payload: { personId }, scopeNodeId: null, requiredPermission: 'identity:people:manage',
+        });
+      }
+      return this.removeAuthenticator(client, actor, meta, personId);
     });
   }
+
 }
