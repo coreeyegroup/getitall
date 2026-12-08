@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-usage='Usage: bash ./getitall install|update|account|platform'
+usage='Usage: bash ./getitall install|update|account|platform|alias'
 deploy=ops/deploy.sh
 case "${1:-}" in
   install|update) [[ $# == 1 ]] || exit 2 ;;
@@ -43,6 +43,10 @@ case "${1:-}" in
         exit ;;
       *) printf 'Usage: bash ./getitall platform install|update|restart|rollback [REVISION]|status|domain HOST|admin ...\n' >&2; exit 2 ;;
     esac ;;
+  alias)
+    # Serve the public site on more domains (full copies, same server and database): alias add HOST... | alias remove HOST... | alias list
+    [[ $# -ge 2 ]] || { echo 'Usage: bash ./getitall alias add HOST... | alias remove HOST... | alias list  (optional first: --like EXISTING_HOST)' >&2; exit 2; }
+    exec sudo bash ./scripts/site-alias.sh "${@:2}" ;;
   account)
     shift
     account_bin=/opt/getitall/current/account
