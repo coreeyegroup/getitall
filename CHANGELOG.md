@@ -28,6 +28,25 @@ and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `R
   buyers), every earlier test, the browser test (stock receipt, shop search, cart), lint, types, both release checks.
 - Not verified: search speed with a large catalogue (word matching over at most 400 candidates per search).
 - Next: 0.27.0 checkout, payments and orders split by seller.
+## [0.25.1] · 2026-12-08 · Agent: Claude
+- **Same site on a second domain** (DEC-38, MW-20). `bash ./getitall alias add abcxyz.in www.abcxyz.in` makes the
+  public site answer on those names too, as a full copy (not a redirect) from the same server and database. It adds
+  the names to the address line of the Caddy block that already serves `getitall.in`/`www.getitall.in`, so headers,
+  the Host the app expects and compression are identical. It refuses a name another Caddy site serves (admin,
+  console), never removes `getitall.in`/`www.getitall.in`, validates the whole configuration, keeps a backup,
+  restores it if validation or the reload fails, then checks `https://HOST/` on the server. `alias list` shows the
+  names, `alias remove HOST...` undoes it, `--like HOST` picks the block when the public site uses another name.
+  Owner steps (DNS records, commands, search-engine note): `docs/second-domain.md`.
+- No application change: the 0.16 public routes are host-agnostic behind Caddy (relative links, no cookies, CORS or
+  payment callbacks on them). Sign-in stays on `admin.getitall.in` and `console.getitall.in`.
+- Verified: `site-alias.sh` against a sandbox Caddy folder holding a storefront and an admin site, with stand-ins for
+  `caddy`, `systemctl` and `curl`: list; add two names (mixed case); re-add (no change); refuses `admin.getitall.in`,
+  a bad name and removing either main name; restores the file byte for byte when validation or the reload fails;
+  removes the names back to the original file; refuses when two blocks claim the public site; `--like`. Both
+  release checks, lint.
+- Not verified: real Caddy, Let's Encrypt and DNS for the new domain on core-node (owner steps).
+- Next: if the new platform's shop is to run on both domains, its allowed hosts, cookie and payment return URLs
+  must come from a domain list setting (DEC-38).
 
 ## [0.25.0] · 2026-12-08 · Agent: Claude
 - **Phase 2 complete** (DEC-36, MW-18; `docs/rebuild/PHASE2.md`; migration 007, schemas `academy` and `imports`).
