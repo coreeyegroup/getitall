@@ -4,6 +4,38 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.27.0] · 2026-12-08 · Agent: Claude
+- **Phase 3 checkout, payments and orders** (DEC-39, MW-21; `docs/rebuild/PHASE3.md`; migration 009, schemas `orders` and
+  `payments`).
+  - Checkout turns the caller's cart into one order per seller (OD-…) under one checkout and payment (CO-…), each line
+    frozen with the resolver's price, GST rate, HSN, price list and return days. The same idempotency key returns the
+    same checkout; a cart changed since it was shown is refused. Ordering only where `feature.customer_ordering` is on.
+  - Stock is held per order while the customer pays (`checkout.payment_minutes`, 15) and kept from payment to dispatch.
+    Unpaid checkouts expire (every minute, and before each checkout): orders cancelled, stock released. A payment that
+    arrives after expiry places the orders if the stock can be held again, otherwise marks the checkout for refund.
+  - Payment gateways behind one adapter: Razorpay (Orders API, webhook signature over the raw body with the webhook
+    secret) and Cashfree (PG API 2023-08-01, signature over timestamp and raw body with the client secret), plus a
+    sandbox for tests and staging that is refused on production. Settings `payments.gateway` (sandbox) and
+    `payments.gateway_fallback` (none) per place; keys `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
+    `RAZORPAY_WEBHOOK_SECRET`, `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV` in `platform.env`.
+  - Webhooks at `/api/v1/payments/webhooks/{razorpay|cashfree}` are read as raw bytes; the signature is checked first,
+    each event is stored once, and the amount and order must match our record. The customer's return asks the gateway
+    for the state, never the browser.
+  - Cash on delivery per place (`payments.cod_enabled`, off) up to `payments.cod_max_paise` (₹5,000).
+  - Append-only money ledger and order history (database triggers). Buyers see their orders, seller staff only their
+    partner's, staff with `orders:read` their places; unpaid or cash-on-delivery orders can be cancelled before
+    dispatch. Permissions `orders:read`, `orders:manage`, `payments:read`.
+  - Console: Checkout (address, phone, pay online or cash on delivery; sandbox payment on test servers) and Orders (mine,
+    a seller's, every order in scope). Threats T3 and T12 now covered.
+- Verified: `orders/checkout.spec.ts` (two sellers, one payment; idempotency; changed cart; stock held; forged and
+  wrong-amount webhooks change nothing; replayed event ignored; seller separation; expiry releases stock; late
+  payment holds it again; COD on and off, limit, cancel; ordering closed), `payments/gateways.spec.ts` (Razorpay and
+  Cashfree signatures, parsing, rupee conversion, gateways only with keys, no sandbox in production), every earlier
+  test, the browser test (checkout, sandbox payment, order), lint, types, both release checks.
+- Not verified: live Razorpay and Cashfree calls (no keys here; request shapes follow their published APIs); the
+  gateways' own payment windows in the console (customer website and apps).
+- Next: 0.28.0 seller order flow, courier and tracking, GST invoices, returns, refunds, credit notes, exit test.
+
 ## [0.26.0] · 2026-12-08 · Agent: Claude
 - **Phase 3 opens: stock, shop and cart** (DEC-37, MW-19; `docs/rebuild/PHASE3.md`; migration 008, schemas `inventory`
   and `cart`).

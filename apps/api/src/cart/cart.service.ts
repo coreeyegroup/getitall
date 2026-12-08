@@ -99,10 +99,10 @@ export class CartService {
       const cart = await this.ensureCart(client, actor, input.organisationId);
       await client.query(`update cart.carts set node_id = $2, pincode = $3, version = version + 1, updated_at = now() where id = $1`, [cart.id, place.id, input.pincode ?? null]);
       await this.audit.write(client, actor, meta, { action: 'cart.place.set', subjectType: 'cart.cart', subjectId: cart.id, scopeNodeId: place.id, detail: { pincode: input.pincode ?? null } });
-      return { ...cart, nodeId: place.id, pincode: input.pincode ?? null };
+      return cart;
     });
     // Priced after commit, on the pool: the resolver runs several reads at once.
-    return this.price(this.db.pool, actor, cart, input.organisationId);
+    return this.price(this.db.pool, actor, await this.openCart(this.db.pool, actor, input.organisationId) ?? cart, input.organisationId);
   }
 
   /** An area (or centre) by id, or the served area holding the pincode. */
@@ -163,13 +163,14 @@ export class CartService {
     return this.price(this.db.pool, actor, await this.openCart(this.db.pool, actor, organisationId) ?? null, organisationId);
   }
 
-  /** Marks the cart checked out (checkout calls this in its own transaction). */
-  async close(client: PoolClient, cartId: string) {
-    await client.query(`update cart.carts set status = 'checked_out', version = version + 1, updated_at = now() where id = $1`, [cartId]);
+  /** After an order is paid or placed: take the ordered lines out of the cart (other lines stay). */
+  async removeOrdered(client: PoolClient, cartId: string, lines: Array<{ variantId: string; packId: string | null }>) {
+    for (const line of lines) await client.query(`delete from cart.lines where cart_id = $1 and variant_id = $2 and pack_id is not distinct from $3::uuid`, [cartId, line.variantId, line.packId]);
+    await client.query(`update cart.carts set version = version + 1, updated_at = now() where id = $1`, [cartId]);
   }
 
-  async openCartFor(client: PoolClient, actor: Actor, organisationId: string | null) {
-    return this.openCart(client, actor, organisationId, true);
+  async openCartFor(db: Db, actor: Actor, organisationId: string | null) {
+    return this.openCart(db, actor, organisationId);
   }
 
   /** The priced view: every line through the price resolver and the stock answer, grouped by seller. */

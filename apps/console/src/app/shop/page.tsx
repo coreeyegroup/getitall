@@ -10,6 +10,7 @@
  * Dependencies: ../../lib/*. Consumers: customers, account buyers, staff checking a place.
  */
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { api, query } from '../../lib/api';
 import { money } from '../../lib/pricing';
@@ -67,7 +68,8 @@ function Shop() {
           </table></div>
         )) : null}
       </div>
-      <CartPanel cart={cart.data} error={cart.error} account={account} onCart={(c) => cart.setData(c)} />
+      <CartPanel cart={cart.data} error={cart.error} account={account} onCart={(c) => cart.setData(c)}
+        footer={cart.data?.ready ? <Link className="button" href={`/checkout/${query({ account })}`}>Check out</Link> : null} />
     </div>
   );
 }

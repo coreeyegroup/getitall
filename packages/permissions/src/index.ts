@@ -54,6 +54,9 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('academy:manage', 'Write training modules and tests, and grant or revoke skills', false, false),
   define('catalogue:import', 'Check and apply bulk imports of products, and revert them', false, false),
   define('inventory:read', 'See stock locations, stock levels, the stock ledger and reservations in scope', true, true),
+  define('orders:read', 'See orders, checkouts and their history for places in scope', true, true),
+  define('orders:manage', 'Act on orders for places in scope: cancel, and (from 0.28.0) fulfil and take returns', false, true),
+  define('payments:read', 'See payments, gateway events and the money ledger for places in scope', true, true),
   define('inventory:manage', 'Create stock locations, receive, adjust and write off stock in scope (large write-offs need approval)', false, true),
 ];
 

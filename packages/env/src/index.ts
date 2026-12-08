@@ -30,6 +30,9 @@ export interface RuntimeEnv {
   readonly messagingProvider: 'log' | 'webhook' | 'memory';
   readonly messagingWebhookUrl?: string;
   readonly messagingWebhookSecret?: string;
+  /** Payment gateways (Phase 3): each is usable only when all its keys are set. Never logged. */
+  readonly razorpay?: { readonly keyId: string; readonly keySecret: string; readonly webhookSecret: string };
+  readonly cashfree?: { readonly appId: string; readonly secretKey: string; readonly environment: 'sandbox' | 'production' };
 }
 
 export interface ReleaseInfo {
@@ -92,10 +95,25 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): RuntimeEnv {
     if (!messagingWebhookSecret || messagingWebhookSecret.length < 32) problems.push('MESSAGING_WEBHOOK_SECRET must be at least 32 characters');
   }
 
+  let razorpay: RuntimeEnv['razorpay'];
+  const rzp = [source.RAZORPAY_KEY_ID, source.RAZORPAY_KEY_SECRET, source.RAZORPAY_WEBHOOK_SECRET];
+  if (rzp.some(Boolean)) {
+    if (!rzp.every(Boolean)) problems.push('RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET must be set together');
+    else if (!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(rzp[0]!)) problems.push('RAZORPAY_KEY_ID must look like rzp_test_… or rzp_live_…');
+    else razorpay = Object.freeze({ keyId: rzp[0]!, keySecret: rzp[1]!, webhookSecret: rzp[2]! });
+  }
+  let cashfree: RuntimeEnv['cashfree'];
+  if (source.CASHFREE_APP_ID || source.CASHFREE_SECRET_KEY) {
+    const cfEnv = source.CASHFREE_ENV || 'sandbox';
+    if (!source.CASHFREE_APP_ID || !source.CASHFREE_SECRET_KEY) problems.push('CASHFREE_APP_ID and CASHFREE_SECRET_KEY must be set together');
+    else if (cfEnv !== 'sandbox' && cfEnv !== 'production') problems.push('CASHFREE_ENV must be sandbox or production');
+    else cashfree = Object.freeze({ appId: source.CASHFREE_APP_ID, secretKey: source.CASHFREE_SECRET_KEY, environment: cfEnv });
+  }
+
   if (problems.length) throw new EnvError(problems);
   return Object.freeze({
     environment, host, port, databaseUrl, databaseRequired, logLevel, workerIntervalMs, secretKey,
-    messagingProvider, messagingWebhookUrl, messagingWebhookSecret,
+    messagingProvider, messagingWebhookUrl, messagingWebhookSecret, razorpay, cashfree,
   });
 }
 

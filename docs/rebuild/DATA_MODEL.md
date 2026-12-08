@@ -64,6 +64,14 @@ rate in basis points, packaged-goods flag, return days, buyer types, seller docu
 types, minimum, maximum and step quantities), `addons`, and `availability` (append-only switches by subject and
 place: on, off, inherit, buyer types, dates). The earlier plan below remains the direction for offers (0.24.0).
 
+### orders and payments (built in 0.27.0, migration 009)
+- `orders.checkouts` (CO-…, buyer and account, cart, delivery area, address and phone, online or cash on delivery,
+  totals, status, idempotency key, expiry), `orders.orders` (OD-…, one per seller, status, totals), `orders.lines`
+  (variant, pack, quantity, units, frozen names, HSN, GST rate, prices with and without GST, price list, offer, return
+  days), `orders.events` (append-only history).
+- `payments.payments` (one per checkout: method, gateway, gateway order and payment ids, amount, captured, status),
+  `payments.events` (each gateway message once, with its outcome), `payments.entries` (append-only money ledger).
+
 ### inventory and cart (built in 0.26.0, migration 008)
 - `inventory.locations` (code, kind, partner or GETITALL, place it serves with everything below it, extra places,
   pincode, priority, status), `inventory.movements` (append-only: kind, change of on hand and reserved, the level after,
