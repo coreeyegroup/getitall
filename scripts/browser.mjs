@@ -363,6 +363,35 @@ try {
   await owner.getByRole('heading', { name: 'Who holds which skill' }).waitFor();
   await shot(owner, 'academy');
 
+  // 0.26.0: stock is received at a Bengaluru warehouse; the shop at pincode 560102 finds the mixer in stock and the cart prices it.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Stock' }).click();
+  await owner.getByRole('button', { name: 'New location' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Name').fill('Bengaluru warehouse');
+  await dialog.getByLabel('Code', { exact: true }).fill('blr-wh-1');
+  await dialog.getByLabel(/^Place/).selectOption({ label: 'India › Karnataka › Bengaluru (city)' });
+  await dialog.getByRole('button', { name: 'Create location' }).click();
+  await owner.getByRole('heading', { name: 'Bengaluru warehouse' }).waitFor();
+  await owner.getByRole('button', { name: 'Receive stock' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Listing').fill('Mixer grinder 750 W');
+  await dialog.getByLabel('Variant').selectOption({ label: '750 W, white (MRP ₹4,999.50)' });
+  await dialog.getByLabel('Units received').fill('5');
+  await dialog.getByLabel('Reason').fill('Opening stock');
+  await dialog.getByRole('button', { name: 'Receive', exact: true }).click();
+  await owner.getByRole('cell', { name: '+5 → 5' }).waitFor();
+  await shot(owner, 'stock-location');
+  await owner.getByRole('navigation').getByRole('link', { name: 'Shop' }).click();
+  await owner.getByLabel('Pincode').fill('560102');
+  await owner.getByRole('button', { name: 'Deliver here' }).click();
+  await owner.getByText('Delivering to HSR Layout (560102).').waitFor();
+  await owner.getByLabel('Search products').fill('mixer');
+  await owner.getByRole('cell', { name: /Mixer grinder 750 W/ }).click();
+  await owner.getByRole('cell', { name: '5 left' }).waitFor();
+  await owner.getByRole('button', { name: 'Add to cart' }).click();
+  await owner.getByText('Total ₹4,499').waitFor();
+  await shot(owner, 'shop-cart');
+
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
   await logIn(lead, 'city.lead', 'first passphrase 0002', 'City Lead', 'my own passphrase 0002');
@@ -380,7 +409,7 @@ try {
   await owner.waitForURL('**/console/login/');
 
   if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
-  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts, partners, import, assortment and academy flows in the console on port ${port}`);
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts, partners, import, assortment, academy, stock and shop flows in the console on port ${port}`);
 } catch (error) {
   console.error('✗ ' + (error.stack ?? error));
   if (problems.length) console.error(problems.join('\n'));

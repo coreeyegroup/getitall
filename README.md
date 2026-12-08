@@ -6,6 +6,11 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## New platform, Phase 3 stock and cart (0.26.0)
+
+Stock locations with an append-only stock ledger and reservations, shop search and product pages for a place, and a
+cart priced line by line, checked against stock and split by seller. Status: [PHASE3.md](docs/rebuild/PHASE3.md).
+
 ## New platform, Phase 2 complete (0.25.0)
 
 Academy (modules and tests per skill; a pass grants the skill a service needs, and skill gating stops offers from
