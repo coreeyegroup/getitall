@@ -64,6 +64,17 @@ rate in basis points, packaged-goods flag, return days, buyer types, seller docu
 types, minimum, maximum and step quantities), `addons`, and `availability` (append-only switches by subject and
 place: on, off, inherit, buyer types, dates). The earlier plan below remains the direction for offers (0.24.0).
 
+### academy, assortments, AMC templates, imports (built in 0.25.0, migration 007)
+- `academy.modules` and `academy.tests` (per skill; questions with options and the right answer, pass mark),
+  `attempts` (answers, score, passed; per test version), `skill_grants` (person, skill, from a test or a trainer, note,
+  expiry, revoked with a reason; one current grant per person and skill).
+- `catalogue.assortments`, `assortment_items`, `assortment_targets` (an account or buyer group; limiting or listing),
+  `catalogue.amc_templates` (covered services, visits, response hours, parts, prices a year and month in paise, per
+  site, buyer types; draft, active, retired).
+- `imports.batches` (IMP-…, category, columns, mode, status checked, applied or reverted, counts, approval),
+  `imports.rows` (each row as uploaded with its errors), `imports.items` (what each item was before and after, to
+  revert, and the version the import left).
+
 ### partners (built in 0.24.0, migration 006)
 - `partners.partners` (number PT-…, legal and trade name, constitution, types, the place that looks after it,
   contacts; status applicant, active, suspended, closed; business details verification; activation by a second

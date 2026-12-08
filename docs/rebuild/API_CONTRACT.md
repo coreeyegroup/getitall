@@ -27,7 +27,7 @@ with each module and the typed client in `packages/api-client` is generated from
 | Webhooks out (Option, Phase 8) | Signed, retried with back-off, event catalogue versioned like the API |
 | Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` from the API; HTTPS and HSTS at Caddy |
 
-## Endpoints that exist now (0.24.0)
+## Endpoints that exist now (0.25.0)
 
 All under `/api/v1` except `/health`. Every route needs `Authorization: Bearer <token>` except the three marked
 *public*. The console (served at `/console`, same origin) instead logs in with `"session": "cookie"`: the API sets
@@ -113,6 +113,18 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | `POST /partners/{id}/coverage` · `POST /partners/coverage/{id}/remove` | `partners:manage`, or the partner's owner | `nodeId` (state, city or area), optional `pincodes` served by open areas inside it |
 | `POST /partners/{id}/offers` · `PATCH /partners/offers/{id}` · `GET /partners/offers?itemId=&nodeId=` | `partners:manage`, or the partner's owner or catalogue manager / `partners:read` | `itemId`, `nodeId` (a covered place; empty: everywhere covered), `priceListId` (the partner's own list; empty: price on request), `minOrderQty`, `leadTimeHours`, `note`; pause, resume, retire. `GET` lists offers on an item and, with `nodeId`, which may sell there and why not |
 | `GET /partners/documents/expiring?days=` | `partners:read` | Documents expired or expiring within `days` (default `partners.document_reminder_days`) in the caller's places |
+
+| `GET /academy` · `GET /academy/tests/{id}` | any logged-in person | Skills with active modules and tests (question counts); a test's questions and options, the answers only for `academy:manage` |
+| `POST /academy/modules` · `PATCH /academy/modules/{id}` · `POST /academy/tests` · `PATCH /academy/tests/{id}` | `academy:manage` | Module `skillId`, `title`, `body`, `videoUrl` (https), `sortOrder`; test `skillId`, `title`, `questions` [{ `text`, `options` (2 to 8), `answer` (option index) }], `passMarkPct` (80); `version`, `status` active or retired to change |
+| `POST /academy/tests/{id}/attempt` | any logged-in person, for themself | `answers` (option index per question) → `scorePct`, `passed`, `skillGranted`; 429 within `academy.retake_wait_minutes` of a failed attempt |
+| `POST /academy/grants` · `POST /academy/grants/{id}/revoke` · `GET /academy/holders?personId=&skillId=` | `academy:manage` / `academy:read` (or oneself) | Grant `personId`, `skillId`, `note`, optional `expiresOn`; revoke with `reason`; holders with attempts for one person |
+| `GET/POST /catalogue/assortments` · `GET/PATCH /catalogue/assortments/{id}` · `POST /catalogue/assortments/{id}/items` · `POST /catalogue/assortments/{id}/targets` · `POST /catalogue/assortment-targets/{id}/remove` | `catalogue:read` / `catalogue:manage` | `code`, `name`, `description`; items `add` and `remove` (item ids); targets `targetType` organisation or group, `targetId`, `restrictTo` (default true: the buyer may buy only items in its assortments) |
+| `GET/POST /catalogue/amc-templates` · `GET/PATCH /catalogue/amc-templates/{id}` | `catalogue:read` / `catalogue:manage` (activating needs `catalogue:review`) | `code`, `name`, `description`, `serviceItemIds`, `visitsPerYear`, `responseHours`, `parts` included, charged or listed, `partsNote`, `priceYearPaise`, `priceMonthPaise`, `perSite`, `buyerTypes`; `status` draft, active or retired |
+| `GET /imports/template?categoryId=` · `POST /imports` · `GET /imports` · `GET /imports/{id}` · `GET /imports/{id}/errors` · `POST /imports/{id}/apply` · `POST /imports/{id}/revert` | `catalogue:import` | Check a file: `categoryId`, `mode` add, update or add_update, `fileName`, `csv` (text, up to 9 MB on this route) → batch IMP-… with rows, errors by row, adds and updates (nothing changes); errors as `{ fileName, csv }` with an errors column; apply a clean batch (or approval `imports.batch.apply`); revert with `reason` (409 `changed_since` if an item changed) |
+
+Changed in 0.25.0: `GET /pricing/resolve` and quote lines refuse items outside a limiting assortment of the buyer's
+account or groups; `GET /partners/offers` and the price answer block service offers when no one on the partner's team
+holds a skill the service needs (setting `academy.skills_required`).
 
 Changed in 0.24.0: `POST /pricing/lists` takes `sellerId` (a partner) and `GET /pricing/lists` filters by it;
 `GET /pricing/resolve` adds `source.sellerId`, `source.sellerName`, `source.offerId`, `candidates[].seller` and

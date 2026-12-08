@@ -50,6 +50,9 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('partners:verify', 'Verify or reject partner details and categories that someone else entered, in scope', false, true),
   define('partners:approve', 'Activate, suspend and close partners in scope (activation needs someone other than who asked)', false, true),
   define('partners:agreements', 'Write and publish partner agreement versions', false, false),
+  define('academy:read', 'See training modules, tests, attempts and who holds which skill', true, false),
+  define('academy:manage', 'Write training modules and tests, and grant or revoke skills', false, false),
+  define('catalogue:import', 'Check and apply bulk imports of products, and revert them', false, false),
 ];
 
 const BY_KEY = new Map(PERMISSIONS.map((p) => [p.key, p]));

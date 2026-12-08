@@ -60,6 +60,10 @@ export async function createApp(env: RuntimeEnv, release: ReleaseInfo, options: 
     response.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });
+  // Bulk imports carry a whole CSV file in the body; every other route keeps the default limit (100 kB).
+  // (Wrapped, so Nest still adds its own JSON parser for every other route: it skips that when it sees a "jsonParser".)
+  const importParser = express.json({ limit: '9mb' });
+  app.use('/api/v1/imports', (request: Request, response: Response, next: NextFunction) => importParser(request, response, next));
   const consoleDir = options.consoleDir === undefined ? join(releaseRoot(), 'apps', 'console', 'out') : options.consoleDir;
   if (consoleDir && existsSync(join(consoleDir, 'index.html'))) serveConsole(app, consoleDir);
   app.setGlobalPrefix('api/v1', { exclude: [{ path: 'health', method: RequestMethod.GET }] });

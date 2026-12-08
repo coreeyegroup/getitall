@@ -4,6 +4,31 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.25.0] · 2026-12-08 · Agent: Claude
+- **Phase 2 complete** (DEC-36, MW-18; `docs/rebuild/PHASE2.md`; migration 007, schemas `academy` and `imports`).
+  - Academy: training modules and short tests per skill, written by trainers (new role `trainer`, permissions
+    `academy:read` and `academy:manage`). Tests are marked on the server and the answers never reach the person taking
+    them; a failed attempt waits `academy.retake_wait_minutes` (60). A pass grants the skill; a trainer can grant one by
+    hand with a note and an expiry, or revoke it with a reason.
+  - Skill gating: an offer for a service sells only while someone on the partner's team (owner or technician) holds
+    every skill the service names. Risky setting `academy.skills_required` per place (on).
+  - Bulk import of products from CSV (`catalogue:import`): template per category (attributes as `attr_<code>`), one
+    row per variant. The check runs the real import inside a rolled-back savepoint, so every error is reported on its
+    row and nothing changes; the file can be downloaded back with an errors column. Modes add, update, add and update;
+    a blank cell keeps the current value; variant ids and packs are kept. Apply is all or nothing (a second person
+    approves when the importer may not publish or second-person publishing is on). Revert retires what was added and
+    restores what was updated, refused as a whole while any item changed since. `imports.max_rows` (5,000).
+  - Assortments: named item lists applied to an account or buyer group, limiting them to it or only listing it. The
+    price answer and quote lines refuse items outside a limiting assortment; retail is never limited.
+  - AMC templates: covered services, visits a year, response time, parts, price a year or month, per site, buyer
+    types; draft until a reviewer activates it (sold and scheduled from Phase 4).
+  - Console: Academy, Assortments, AMC templates, Bulk import. Threats T28 to T30.
+- Verified: `phase2.spec.ts` (skill gating, a 500-row file with errors then corrected, imported, updated, reverted,
+  second-person import, institution assortment and quote, AMC), `imports/rules.spec.ts`, every earlier test, the
+  browser test (import errors, assortment, academy), lint, types, both release checks.
+- Not verified: imports of tens of thousands of rows on the production server (5,000 rows is the default limit).
+- Next: Phase 3 (orders, cart and checkout), as in the blueprint.
+
 ## [0.24.0] · 2026-12-07 · Agent: Claude
 - **Phase 2 partners** (DEC-35, MW-17; `docs/rebuild/PHASE2.md`; migration 006, schema `partners`).
   - Partners of five types (supplier, distributor, service company, individual professional, centre; one partner can

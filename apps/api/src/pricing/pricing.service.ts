@@ -10,7 +10,7 @@
  *   touching lines set by hand; record history; build and send quotes; resolve a price with every step explained.
  * Must never: use floating-point money, sell above MRP, apply a change a checker did not see, or let a caller change
  *   prices outside their places.
- * Dependencies: core (db, access, errors), audit, approvals, settings, catalogue (availability), accounts (buyer
+ * Dependencies: core (db, access, errors), audit, approvals, settings, catalogue (availability, assortments), accounts (buyer
  *   context), partners (offers that may sell here), ./rules. Consumers: pricing.controller, later checkout and booking.
  */
 import { Injectable, type OnModuleInit } from '@nestjs/common';
@@ -26,6 +26,7 @@ import { SettingsService } from '../settings/settings.service';
 import { CatalogueService } from '../catalogue/catalogue.service';
 import { AccountsService } from '../accounts/accounts.service';
 import { PartnersService } from '../partners/partners.service';
+import { AssortmentsService } from '../catalogue/assortments.service';
 import { chooseSeller, type OfferRanking } from '../partners/rules';
 import { applyAdjustment, breakProblems, inr, quantityProblem, rank, unitPrice, withAndWithoutGst, type Break, type BuyerType, type TargetType } from './rules';
 
@@ -67,6 +68,7 @@ export class PricingService implements OnModuleInit {
     private readonly catalogue: CatalogueService,
     private readonly accounts: AccountsService,
     private readonly partners: PartnersService,
+    private readonly assortments: AssortmentsService,
   ) {}
 
   onModuleInit(): void {
@@ -401,6 +403,8 @@ export class PricingService implements OnModuleInit {
     if (!open) blocked.push(`${buyer.buyerType[0].toUpperCase()}${buyer.buyerType.slice(1)} buyers are not switched on at this place (setting buyers.${buyer.buyerType}_enabled).`);
     const availability = await this.catalogue.availability(facts.itemId, input.nodeId, buyer.buyerType);
     if (!availability.available) blocked.push(...availability.reasons);
+    const limited = await this.assortments.restriction(db, facts.itemId, { organisationId: buyer.organisation?.id ?? null, groupIds: buyer.groups.map((g) => g.id) });
+    if (limited) blocked.push(limited);
     if (facts.retired) blocked.push(facts.retired);
 
     // 1. An accepted, still valid quote for this buyer.
@@ -567,6 +571,7 @@ export class PricingService implements OnModuleInit {
       if (quote.status !== 'draft') throw conflict('Only a draft quote can change. Withdraw it first.');
       let maxDiscount = 0;
       await client.query(`delete from pricing.quote_lines where quote_id = $1`, [id]);
+      const quoteBuyer = await this.accounts.buyerContext(client, { organisationId: quote.organisation_id, personId: quote.organisation_id ? null : quote.person_id });
       for (const [i, line] of lines.entries()) {
         let listPrice: number | null = null;
         let includesGst = true;
@@ -574,6 +579,8 @@ export class PricingService implements OnModuleInit {
         if (line.variantId) {
           const facts = await this.variantFacts(client, line.variantId, line.packId);
           gstRateBp = facts.gstRateBp;
+          const limited = await this.assortments.restriction(client, facts.itemId, { organisationId: quote.organisation_id, groupIds: quoteBuyer.groups.map((g) => g.id) });
+          if (limited) throw badRequest(`Line ${i + 1}: ${limited}`);
           const resolved = await this.resolvePrice(client, { variantId: line.variantId, packId: line.packId, nodeId: quote.node_id, quantity: line.quantity, organisationId: quote.organisation_id, personId: quote.organisation_id ? null : quote.person_id });
           if ('price' in resolved && resolved.price && resolved.source?.type === 'list') { listPrice = resolved.price.statedPaise; includesGst = resolved.price.includesGst; }
           if (line.pricePaise !== null && line.pricePaise !== undefined) {

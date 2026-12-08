@@ -10,7 +10,7 @@ kept as a setting the owner can change (DEC-33).
 | 0.22.0 | Catalogue: category tree for products and services, attributes, brands, skills, listings with draft and review, variants and packs, service options, add-ons, legal label facts, availability by place and buyer type, optional authenticator | Done |
 | 0.23.0 | Pricing and buyers: price lists by buyer and place, volume breaks, rules, quotes, price history, "why this price"; business and institution accounts with sites, GSTINs, people, agreements, terms; buyer groups | Done |
 | 0.24.0 | Partners: five partner types verified by part and activated by a second person, agreements, documents with expiry, payout hold, categories, coverage, offers at partner price lists, offer ranking, fourth availability switch, partner workspace in the console | Done |
-| 0.25.0 | Bulk upload, academy, assortments, AMC templates, Phase 2 exit test | Next |
+| 0.25.0 | Bulk upload, academy, assortments, AMC templates, Phase 2 exit test | Done |
 
 ## 0.22.0 deliverables
 
@@ -30,6 +30,26 @@ kept as a setting the owner can change (DEC-33).
 | Console: Catalogue categories, Products and services, listing editor, Availability by place, Brands and skills, search | Done; browser test covers the catalogue flow | `apps/console/src/app/` |
 | Catalogue roles: `catalogue_manager`, `catalogue_reviewer` | Done | migration 004 |
 
+## 0.25.0 deliverables (Phase 2 complete)
+
+| Deliverable | State | Where |
+|---|---|---|
+| Academy: training modules and short tests per skill; tests marked on the server, answers never sent to the person taking them; retake wait | Done (`academy.retake_wait_minutes`, default 60) | migration 007, `academy/academy.service.ts`, console Academy |
+| A pass grants the skill; a trainer can grant one by hand (for example a recognised certificate, with an expiry) or revoke it with a reason | Done; role `trainer`; permissions `academy:read`, `academy:manage` | same |
+| Skill gating: a service partner's offer for a service sells only while someone on their team (owner or technician) holds every skill the service names | Done, risky setting `academy.skills_required` per place (on) | `partners/partners.service.ts` |
+| Bulk upload of products: a CSV template per category (attributes as `attr_<code>` columns), one row per variant | Done | `imports/rules.ts`, console Bulk import |
+| Dry run: the import really runs inside a savepoint that is rolled back, so every error (cell, catalogue publish rule, code clashes) is reported on its row; the file comes back with an errors column | Done | `imports/imports.service.ts` |
+| Apply in one batch, all or nothing: add, update or add and update; a blank cell keeps what is there; variant ids and packs kept | Done; a second person approves when the importer may not publish or `catalogue.publish_second_person` is on | Approvals `imports.batch.apply` |
+| Revert a batch: items added are retired, items updated go back to what was live before; refused as a whole while any of them changed since | Done | same |
+| Rows per file | Setting `imports.max_rows` (5,000) | `settings/registry.ts` |
+| Assortments: named item lists applied to an account or buyer group, limiting them to it or only listing it; prices and quotes refuse what a limited buyer may not buy | Done | `catalogue/assortments.service.ts`, console Assortments |
+| AMC templates: covered services, visits a year, response time, parts included, charged or listed, price a year or month, per site, buyer types; activated by a reviewer | Done (sold and scheduled from Phase 4) | console AMC templates |
+| Phase 2 exit test | Done | `apps/api/src/phase2.spec.ts` |
+
+Not in 0.25.0 (kept open, no capability removed): importing services and price lines by file, pack columns in the
+product file (packs are edited in the listing), a separate partner site and app for the academy (the console page
+serves partners now), reminders when a skill grant expires.
+
 ## 0.24.0 deliverables
 
 | Deliverable | State | Where |
@@ -47,7 +67,7 @@ kept as a setting the owner can change (DEC-33).
 | Fourth availability switch: a verified partner offers it here | Done (`availability.needs_partner_offer`, off until switched on per city) | `catalogue/catalogue.service.ts` |
 | Partner workspace: profile, documents, agreement, offers, requests with reasons | In the console (My partner business); the separate partners site comes later | `app/my-partner` |
 | Roles `partner_onboarding_officer`, `partner_approver`; permissions `partners:*` | Done | migration 006 |
-| Skills from the academy gate services | 0.25.0 | |
+| Skills from the academy gate services | Done in 0.25.0 | `partners.offersAt` |
 
 ## 0.23.0 deliverables
 
