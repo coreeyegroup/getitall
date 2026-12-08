@@ -64,6 +64,15 @@ rate in basis points, packaged-goods flag, return days, buyer types, seller docu
 types, minimum, maximum and step quantities), `addons`, and `availability` (append-only switches by subject and
 place: on, off, inherit, buyer types, dates). The earlier plan below remains the direction for offers (0.24.0).
 
+### inventory and cart (built in 0.26.0, migration 008)
+- `inventory.locations` (code, kind, partner or GETITALL, place it serves with everything below it, extra places,
+  pincode, priority, status), `inventory.movements` (append-only: kind, change of on hand and reserved, the level after,
+  reason, reference, actor, approval), `inventory.levels` (on hand, reserved, reorder level; never negative, reserved
+  never above on hand), `inventory.reservations` (location, variant, units, reference, held, released or dispatched,
+  expiry).
+- `cart.carts` (one open cart per person and account; delivery area and pincode), `cart.lines` (variant, pack,
+  quantity; no prices: every view re-prices).
+
 ### academy, assortments, AMC templates, imports (built in 0.25.0, migration 007)
 - `academy.modules` and `academy.tests` (per skill; questions with options and the right answer, pass mark),
   `attempts` (answers, score, passed; per test version), `skill_grants` (person, skill, from a test or a trainer, note,

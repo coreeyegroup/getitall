@@ -4,6 +4,30 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.26.0] · 2026-12-08 · Agent: Claude
+- **Phase 3 opens: stock, shop and cart** (DEC-37, MW-19; `docs/rebuild/PHASE3.md`; migration 008, schemas `inventory`
+  and `cart`).
+  - Stock locations of GETITALL or a partner (warehouse, dark store, shop, partner store, supplier). A location serves
+    its own place and every place below it, plus listed extra places; nearest first, then priority.
+  - Append-only stock ledger (receive, adjust, write-off, reserve, release, dispatch, return) with the level after each
+    movement, written with the level in one transaction; the database refuses negative stock, reserving more than is on
+    hand, and any update or delete of a movement. Write-offs and corrections down by more than
+    `inventory.write_off_approval_units` (50) wait for a second person. Partner staff keep only their own stock.
+  - Reservations by reference with expiry (nearest location first, split across locations when needed), release, keep,
+    dispatch and restock, and release of expired holds: ready for checkout in 0.27.0.
+  - Shop: public search and product pages for an area or pincode, showing only what sells there with the resolver's
+    retail price, the seller and stock.
+  - Cart: one open cart per person and per account they buy for; delivery area by pincode; every line priced by the
+    resolver and checked against the seller's stock at the place; grouped by seller with totals and GST; every
+    problem that would stop checkout listed. Settings `inventory.untracked_sells` (on, per place), `cart.max_lines` (100);
+    `cart.unified_multi_seller` honoured.
+  - Console: Stock (locations, levels, receive, correct, write off, ledger) and Shop (pincode, search, product page,
+    cart). Role `stock_controller`; permissions `inventory:read`, `inventory:manage`. Threats T31, T32.
+- Verified: `cart/stock-cart.spec.ts` (locations by place, ledger and append-only trigger, second-person write-off,
+  shop by place, cart pricing, packs, stock limits, untracked stock by setting, partner stock separation, account
+  buyers), every earlier test, the browser test (stock receipt, shop search, cart), lint, types, both release checks.
+- Not verified: search speed with a large catalogue (word matching over at most 400 candidates per search).
+- Next: 0.27.0 checkout, payments and orders split by seller.
 ## [0.25.1] · 2026-12-08 · Agent: Claude
 - **Same site on a second domain** (DEC-38, MW-20). `bash ./getitall alias add abcxyz.in www.abcxyz.in` makes the
   public site answer on those names too, as a full copy (not a redirect) from the same server and database. It adds
