@@ -45,6 +45,11 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('accounts:read', 'See business and institution accounts, buyer groups, sites and people in scope', true, true),
   define('accounts:manage', 'Create and change business and institution accounts, sites, people, agreements and buyer groups in scope', false, true),
   define('accounts:verify', 'Verify and activate business and institution accounts made by someone else', false, true),
+  define('partners:read', 'See partners, their files, documents, offers and coverage in scope', true, true),
+  define('partners:manage', 'Add partners and enter their details, tax IDs, bank accounts, documents, staff, categories, coverage and offers in scope', false, true),
+  define('partners:verify', 'Verify or reject partner details and categories that someone else entered, in scope', false, true),
+  define('partners:approve', 'Activate, suspend and close partners in scope (activation needs someone other than who asked)', false, true),
+  define('partners:agreements', 'Write and publish partner agreement versions', false, false),
 ];
 
 const BY_KEY = new Map(PERMISSIONS.map((p) => [p.key, p]));

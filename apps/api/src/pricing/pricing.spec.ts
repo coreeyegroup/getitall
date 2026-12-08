@@ -202,7 +202,7 @@ test('Phase 2 pricing: lists by buyer and place, rules, breaks, approvals, accou
 
   // ── quotes: price on request becomes a quote; a large discount needs a second person; an accepted quote wins ──
   const lavenderPrice = await resolve({ variantId: lavender.id, nodeId: areaB.id, organisationId: hospital.id });
-  assert.deepEqual([lavenderPrice.priceOnRequest, lavenderPrice.source], [false, { type: 'list', id: retail.id, name: 'Retail', lineId: lavenderPrice.source.lineId }]);
+  assert.deepEqual([lavenderPrice.priceOnRequest, lavenderPrice.source], [false, { type: 'list', id: retail.id, name: 'Retail', lineId: lavenderPrice.source.lineId, sellerId: null, sellerName: 'GETITALL', offerId: null }]);
   const quote = await ok(call(owner, 'POST', '/pricing/quotes', { title: 'Cleaning supplies for 2027', organisationId: hospital.id, nodeId: areaB.id }), 201);
   assert.match(quote.number, /^Q-\d+$/);
   const lines = await ok(call(owner, 'PUT', `/pricing/quotes/${quote.id}`, { version: quote.version, lines: [

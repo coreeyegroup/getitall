@@ -64,6 +64,20 @@ rate in basis points, packaged-goods flag, return days, buyer types, seller docu
 types, minimum, maximum and step quantities), `addons`, and `availability` (append-only switches by subject and
 place: on, off, inherit, buyer types, dates). The earlier plan below remains the direction for offers (0.24.0).
 
+### partners (built in 0.24.0, migration 006)
+- `partners.partners` (number PT-…, legal and trade name, constitution, types, the place that looks after it,
+  contacts; status applicant, active, suspended, closed; business details verification; activation by a second
+  person; payout hold and its reason), `tax_ids` (PAN, GSTIN, Udyam), `bank_accounts` (holder, IFSC, last four,
+  the number sealed with AES-256-GCM, current or replaced), `documents` (type code, optional category or brand,
+  number, issue and expiry dates, file link). Each part carries its own check status, reason, who entered it and
+  who checked it; `verifications` keeps every decision (append-only).
+- `agreement_versions` (per partner type: text, commission, fees; draft, published, retired; one published per
+  type) and `acceptances` (version, person, on behalf or not, IP, browser, time).
+- `staff` (person and role at the partner), `categories` (requested, approved, rejected, removed), `coverage`
+  (place and optional pincodes), `offers` (item, optional place, the partner's price list or none, minimum order,
+  lead time; active, paused, retired).
+- Foreign keys added: `pricing.price_lists.seller_id` and `catalogue.brands.owner_partner_id` → `partners.partners`.
+
 ### accounts and pricing (built in 0.23.0, migration 005)
 - `accounts.organisations` (business or institution; type; legal name; PAN; the place that looks after it; status
   pending, active, suspended, closed; verification by a second person; payment terms and buying rules as JSON,

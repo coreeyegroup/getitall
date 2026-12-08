@@ -312,6 +312,34 @@ try {
   await owner.getByText('Sent for verification').waitFor();
   await shot(owner, 'accounts');
 
+  // Partners: a distributor added with its PAN; the person who entered the details cannot verify them, a second admin does.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Partners', exact: true }).click();
+  await owner.getByRole('button', { name: 'New partner' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Legal name').fill('Annapoorna Distributors LLP');
+  await dialog.getByLabel('Trade name').fill('Annapoorna');
+  await dialog.getByLabel('Constitution').selectOption('llp');
+  await dialog.getByLabel('Looked after by').selectOption({ label: 'India › Karnataka › Bengaluru (city)' });
+  await dialog.getByRole('button', { name: 'Add partner' }).click();
+  await owner.getByRole('heading', { name: /Annapoorna PT-1001/ }).waitFor();
+  await owner.getByText('Business details are not verified yet.').waitFor();
+  await owner.locator('.card').filter({ has: owner.getByRole('heading', { name: 'PAN, GSTIN and Udyam' }) }).getByRole('button', { name: 'Add' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Number').fill('AAAFA1234B');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  await owner.getByRole('cell', { name: 'AAAFA1234B' }).waitFor();
+  check(await owner.getByRole('button', { name: 'Verify or reject' }).count() === 0, 'the person who entered a part must not see Verify');
+  await shot(owner, 'partner-file');
+  await checker.goto(`${base}/console/partners/`);
+  await checker.getByRole('cell', { name: /Annapoorna/ }).first().click();
+  await checker.getByRole('button', { name: 'Verify or reject' }).first().click();
+  dialog = checker.locator('dialog[open]');
+  await dialog.getByLabel(/What you checked/).fill('LLP deed and address proof seen');
+  await dialog.getByRole('button', { name: 'Verify', exact: true }).click();
+  await checker.locator('dl.facts').getByText('verified', { exact: true }).waitFor();
+  await checker.getByText('LLP deed and address proof seen').first().waitFor();
+  await shot(checker, 'partner-verified');
+
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
   await logIn(lead, 'city.lead', 'first passphrase 0002', 'City Lead', 'my own passphrase 0002');
@@ -329,7 +357,7 @@ try {
   await owner.waitForURL('**/console/login/');
 
   if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
-  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing and accounts flows in the console on port ${port}`);
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts and partners flows in the console on port ${port}`);
 } catch (error) {
   console.error('✗ ' + (error.stack ?? error));
   if (problems.length) console.error(problems.join('\n'));

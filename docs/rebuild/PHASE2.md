@@ -9,8 +9,8 @@ kept as a setting the owner can change (DEC-33).
 |---|---|---|
 | 0.22.0 | Catalogue: category tree for products and services, attributes, brands, skills, listings with draft and review, variants and packs, service options, add-ons, legal label facts, availability by place and buyer type, optional authenticator | Done |
 | 0.23.0 | Pricing and buyers: price lists by buyer and place, volume breaks, rules, quotes, price history, "why this price"; business and institution accounts with sites, GSTINs, people, agreements, terms; buyer groups | Done |
-| 0.24.0 | Partners: sellers and service partners, offers on listings, seller documents per category, offer ranking | Next |
-| 0.25.0 | Bulk upload, academy, assortments, AMC templates, Phase 2 exit test | Planned |
+| 0.24.0 | Partners: five partner types verified by part and activated by a second person, agreements, documents with expiry, payout hold, categories, coverage, offers at partner price lists, offer ranking, fourth availability switch, partner workspace in the console | Done |
+| 0.25.0 | Bulk upload, academy, assortments, AMC templates, Phase 2 exit test | Next |
 
 ## 0.22.0 deliverables
 
@@ -30,6 +30,25 @@ kept as a setting the owner can change (DEC-33).
 | Console: Catalogue categories, Products and services, listing editor, Availability by place, Brands and skills, search | Done; browser test covers the catalogue flow | `apps/console/src/app/` |
 | Catalogue roles: `catalogue_manager`, `catalogue_reviewer` | Done | migration 004 |
 
+## 0.24.0 deliverables
+
+| Deliverable | State | Where |
+|---|---|---|
+| Partner types supplier, distributor, service company, professional, centre; one partner can be several; each type open per place | Done (settings `partners.*_allowed`) | migration 006, `partners/partners.service.ts` |
+| Business details, PAN, GSTIN per state (check digit, PAN match), Udyam | Done; checked by hand until a KYC provider is chosen | same |
+| Bank account by cancelled cheque or penny drop; payouts held after a change until verified | Done (number sealed, last four shown); penny drop recorded by hand until a provider is chosen | same |
+| Documents per type and category with expiry; expiring list | Done (`partners.documents.<type>`, `partners.document_reminder_days`); reminders by message later | console Expiring partner documents |
+| Verification of each part by someone other than who entered it, with a reason | Done; every decision kept | `partners.verifications` |
+| Agreement versions per type; acceptance with version, time and IP; commission and fees recorded | Done | console Partner agreements |
+| Activation by a second person | Done (`partners:approve`) | Approvals |
+| Go live per area for approved categories | Done: coverage (place and pincodes) and categories approved once their licences are verified | same |
+| Partner offers on catalogue items at their own price list, minimum order, lead time; authorised-seller brands | Done | `partners/rules.ts` |
+| Offer shown first (lowest price, nearest, own stock first, best rating) | Done (`catalogue.offer_ranking`; best rating uses the lowest price until Phase 5) | `GET /pricing/resolve` |
+| Fourth availability switch: a verified partner offers it here | Done (`availability.needs_partner_offer`, off until switched on per city) | `catalogue/catalogue.service.ts` |
+| Partner workspace: profile, documents, agreement, offers, requests with reasons | In the console (My partner business); the separate partners site comes later | `app/my-partner` |
+| Roles `partner_onboarding_officer`, `partner_approver`; permissions `partners:*` | Done | migration 006 |
+| Skills from the academy gate services | 0.25.0 | |
+
 ## 0.23.0 deliverables
 
 | Deliverable | State | Where |
@@ -45,5 +64,5 @@ kept as a setting the owner can change (DEC-33).
 | Business and institution accounts: sites with GSTIN (check digit and state), people with roles and sites, agreements, payment terms and buying rules (recorded), activation by a second person | Done | `accounts/accounts.service.ts`, console |
 | Buyer groups of accounts and people | Done | same |
 | Buyer types switched on per place (`buyers.*`) | Used by the price answer | `pricing/pricing.service.ts` |
-| Partner price lists (seller) | Column in place; used from 0.24.0 | `pricing.price_lists.seller_id` |
+| Partner price lists (seller) | Done in 0.24.0 | `pricing.price_lists.seller_id` |
 | Roles `pricing_manager`, `institutional_sales`; permissions `pricing:*`, `accounts:*` | Done | migration 005 |

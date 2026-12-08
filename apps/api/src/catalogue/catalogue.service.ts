@@ -25,6 +25,7 @@ import { badRequest, conflict, forbidden, notFound, stale } from '../core/errors
 import { AuditService } from '../audit/audit.service';
 import { ApprovalsService } from '../approvals/approvals.service';
 import { SettingsService } from '../settings/settings.service';
+import { PartnersService } from '../partners/partners.service';
 import { decide, type Subject, type Switch } from './availability';
 import { normaliseDraft, publishProblems, type AttributeDef, type BuyerType, type CategoryFacts, type Draft } from './content';
 
@@ -59,6 +60,7 @@ export class CatalogueService implements OnModuleInit {
     private readonly audit: AuditService,
     private readonly approvals: ApprovalsService,
     private readonly settings: SettingsService,
+    private readonly partners: PartnersService,
   ) {}
 
   onModuleInit(): void {
@@ -197,17 +199,19 @@ export class CatalogueService implements OnModuleInit {
   async listReference(actor: Actor, table: 'brands' | 'skills') {
     this.requireRead(actor);
     const columns = table === 'brands'
-      ? `id, code, name, authorised_sellers_only as "authorisedSellersOnly", owner_partner_id as "ownerPartnerId", status, version`
+      ? `id, code, name, authorised_sellers_only as "authorisedSellersOnly", owner_partner_id as "ownerPartnerId",
+           (select coalesce(p.trade_name, p.legal_name) from partners.partners p where p.id = owner_partner_id) as "ownerPartnerName", status, version`
       : `id, code, name, description, status, version`;
     return { data: (await this.db.pool.query(`select ${columns} from catalogue.${table} order by status, name`)).rows };
   }
 
-  async createReference(actor: Actor, meta: RequestMeta, table: 'brands' | 'skills', input: { code: string; name: string; description?: string; authorisedSellersOnly?: boolean }) {
+  async createReference(actor: Actor, meta: RequestMeta, table: 'brands' | 'skills', input: { code: string; name: string; description?: string; authorisedSellersOnly?: boolean; ownerPartnerId?: string | null }) {
     this.requireManage(actor);
     return this.db.tx(async (client) => {
       const id = uuidv7();
       if (table === 'brands') {
-        await client.query(`insert into catalogue.brands (id, code, name, authorised_sellers_only) values ($1, $2, $3, $4)`, [id, input.code, input.name, input.authorisedSellersOnly ?? false])
+        await this.checkBrandOwner(client, input.ownerPartnerId);
+        await client.query(`insert into catalogue.brands (id, code, name, authorised_sellers_only, owner_partner_id) values ($1, $2, $3, $4, $5)`, [id, input.code, input.name, input.authorisedSellersOnly ?? false, input.ownerPartnerId ?? null])
           .catch((error) => { throw error.code === '23505' ? conflict(`Brand code ${input.code} is already used.`) : error; });
       } else {
         await client.query(`insert into catalogue.skills (id, code, name, description) values ($1, $2, $3, $4)`, [id, input.code, input.name, input.description ?? ''])
@@ -218,15 +222,25 @@ export class CatalogueService implements OnModuleInit {
     });
   }
 
-  async updateReference(actor: Actor, meta: RequestMeta, table: 'brands' | 'skills', id: string, change: { version: number; name?: string; description?: string; authorisedSellersOnly?: boolean; status?: 'active' | 'retired' }) {
+  /** A brand's owner must be a supplier partner that is not closed. */
+  private async checkBrandOwner(db: Db, partnerId: string | null | undefined) {
+    if (!partnerId) return;
+    const partner = (await db.query(`select types, status from partners.partners where id = $1`, [partnerId])).rows[0];
+    if (!partner || partner.status === 'closed') throw badRequest('No such open partner.');
+    if (!partner.types.includes('supplier')) throw badRequest('A brand owner must be a supplier partner.', [{ field: 'ownerPartnerId', message: 'is not a supplier' }]);
+  }
+
+  async updateReference(actor: Actor, meta: RequestMeta, table: 'brands' | 'skills', id: string, change: { version: number; name?: string; description?: string; authorisedSellersOnly?: boolean; ownerPartnerId?: string | null; status?: 'active' | 'retired' }) {
     this.requireManage(actor);
     return this.db.tx(async (client) => {
       const current = (await client.query(`select * from catalogue.${table} where id = $1 for update`, [id])).rows[0];
       if (!current) throw notFound(table === 'brands' ? 'Brand' : 'Skill');
       if (current.version !== change.version) throw stale();
       if (table === 'brands') {
-        await client.query(`update catalogue.brands set name = $2, authorised_sellers_only = $3, status = $4, version = version + 1, updated_at = now() where id = $1`,
-          [id, change.name ?? current.name, change.authorisedSellersOnly ?? current.authorised_sellers_only, change.status ?? current.status]);
+        if (change.ownerPartnerId !== undefined) await this.checkBrandOwner(client, change.ownerPartnerId);
+        await client.query(`update catalogue.brands set name = $2, authorised_sellers_only = $3, status = $4, owner_partner_id = $5, version = version + 1, updated_at = now() where id = $1`,
+          [id, change.name ?? current.name, change.authorisedSellersOnly ?? current.authorised_sellers_only, change.status ?? current.status,
+            change.ownerPartnerId !== undefined ? change.ownerPartnerId : current.owner_partner_id]);
       } else {
         await client.query(`update catalogue.skills set name = $2, description = $3, status = $4, version = version + 1, updated_at = now() where id = $1`,
           [id, change.name ?? current.name, change.description ?? current.description, change.status ?? current.status]);
@@ -558,9 +572,18 @@ export class CatalogueService implements OnModuleInit {
     if (!result.decisions.some((d) => d.state === 'on')) reasons.push('Nothing switches it on here: switch on its category or the item for this place or a place above it.');
     const allowedTypes = result.buyerTypes.filter((t) => (item.buyer_types as string[]).includes(t));
     if (buyerType && !allowedTypes.includes(buyerType) && !off && result.available) reasons.push(`It is not offered to ${buyerType} buyers here.`);
-    const available = item.status === 'live' && categories.every((c) => c.status === 'active') && result.available && allowedTypes.length > 0 && (!buyerType || allowedTypes.includes(buyerType));
+    // The fourth switch: a verified partner offers it here (setting, switched on per city once partners are onboarded).
+    const offers = await this.partners.offersAt(this.db.pool, itemId, nodeId);
+    const needsOffer = await this.settings.value<boolean>('availability.needs_partner_offer', nodeId);
+    const offered = !needsOffer || offers.eligible.length > 0;
+    if (!offered) {
+      reasons.push('No active, verified partner offers it here (setting availability.needs_partner_offer is on).');
+      for (const b of offers.blocked) reasons.push(`Offer from ${b.partnerName} cannot sell here: ${b.reasons.join('; ')}.`);
+    }
+    const available = item.status === 'live' && categories.every((c) => c.status === 'active') && result.available && allowedTypes.length > 0 && (!buyerType || allowedTypes.includes(buyerType)) && offered;
     return {
       itemId, nodeId, buyerType: buyerType ?? null, available, buyerTypes: available ? allowedTypes : [], reasons,
+      offers: { required: needsOffer, eligible: offers.eligible.map((o) => ({ partnerId: o.partnerId, partnerName: o.partnerName })), blocked: offers.blocked },
       decisions: result.decisions.map((d) => ({ subjectType: d.subject.type, subjectId: d.subject.id, name: d.subject.name, state: d.state, decidedAt: d.state === 'none' ? null : (d.nodeId ? names.get(d.nodeId) : 'Whole platform'), buyerTypes: d.buyerTypes })),
     };
   }
