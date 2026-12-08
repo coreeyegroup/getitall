@@ -35,6 +35,7 @@ export function useConsole(): ConsoleState {
 const NAV: Array<{ href: string; label: string; permission?: string; partnerOnly?: boolean; partnerToo?: boolean }> = [
   { href: '/', label: 'Home' },
   { href: '/shop/', label: 'Shop' },
+  { href: '/orders/', label: 'Orders' },
   { href: '/places/', label: 'Places', permission: 'geography:read' },
   { href: '/people/', label: 'People and access', permission: 'identity:people:read' },
   { href: '/roles/', label: 'Departments and roles', permission: 'identity:roles:read' },

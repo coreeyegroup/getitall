@@ -27,7 +27,7 @@ with each module and the typed client in `packages/api-client` is generated from
 | Webhooks out (Option, Phase 8) | Signed, retried with back-off, event catalogue versioned like the API |
 | Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` from the API; HTTPS and HSTS at Caddy |
 
-## Endpoints that exist now (0.26.0)
+## Endpoints that exist now (0.27.0)
 
 All under `/api/v1` except `/health`. Every route needs `Authorization: Bearer <token>` except the three marked
 *public*. The console (served at `/console`, same origin) instead logs in with `"session": "cookie"`: the API sets
@@ -125,6 +125,9 @@ data with that cookie must send `X-GetItAll-Client: console` (else 403 `csrf`). 
 | `POST /inventory/locations/{id}/receive` · `POST /inventory/locations/{id}/adjust` · `GET /inventory/locations/{id}/movements` | same | Receive `variantId`, `units`, `reason`, `reorderLevel`; adjust `variantId`, `delta`, `kind` adjust or write_off, `reason` (down by more than `inventory.write_off_approval_units`: approval `inventory.adjust`); 409 `insufficient_stock`; ledger newest first |
 | `GET /shop/search?q=&categoryId=&nodeId=&pincode=&limit=&offset=` · `GET /shop/items/{id}?nodeId=&pincode=` | public | Live products sold at the place (area, or the area holding the pincode; 409 `not_served`) with the retail price, seller and stock; a product page with content, variants, packs and an offer per variant and priced pack |
 | `GET /cart?organisationId=` · `GET /cart/mine` · `PUT /cart/place` · `PUT /cart/lines` · `POST /cart/clear` | any logged-in person, for themself (an account: its active buyer or admin) | Place `nodeId` or `pincode`; line `variantId`, `packId`, `quantity` (0 removes), `add` (adds to the quantity); answer: lines priced by the resolver with seller, stock and problems, `sellers` (one group per seller with totals), totals with GST, `problems`, `ready` |
+| `POST /checkout` · `GET /checkout/{id}` · `POST /checkout/{id}/confirm` · `POST /checkout/{id}/sandbox-pay` | the buyer (an account: its buyer or admin); staff with `orders:read` read | `organisationId`, `address`, `contactName`, `contactPhone`, `paymentMethod` online or cod, `idempotencyKey` (same key: same checkout), `cartVersion` (409 `cart_changed`) → checkout CO-… with one order per seller, payment, `paymentClient` (what the gateway window needs); 409 `cart_not_ready`, `ordering_closed`, `cod_not_offered`, `cod_limit`, `insufficient_stock`; 503 when no gateway has keys; confirm asks the gateway; sandbox-pay `outcome` success or failure (sandbox only, never on production) |
+| `GET /orders/mine` · `GET /orders?status=&sellerId=&nodeId=&q=` · `GET /orders/{id}` · `POST /orders/{id}/cancel` | buyer; a seller's staff with `sellerId`; `orders:read` in scope / buyer or `orders:manage` to cancel | Orders with lines (frozen price, GST, HSN, return days) and history; cancel `reason` (unpaid or cash on delivery, before dispatch; 409 `refund_needed` when paid online) |
+| `POST /payments/webhooks/{razorpay|cashfree|sandbox}` · `GET /payments/ledger?checkoutId=` | public, signed / `payments:read` in scope | Raw body; 401 `bad_signature`; each event once (`duplicate`); answer `outcome`; ledger entries newest first and the gateways this server has keys for |
 
 Changed in 0.25.0: `GET /pricing/resolve` and quote lines refuse items outside a limiting assortment of the buyer's
 account or groups; `GET /partners/offers` and the price answer block service offers when no one on the partner's team

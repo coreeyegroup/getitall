@@ -45,6 +45,8 @@ await pool.end();
 admin('bootstrap-owner', 'Owner One', '9000000001');
 // The authenticator is optional by default (DEC-33); this run requires it for staff so the second-factor screens stay covered.
 admin('setting', 'identity.staff_mfa_required', 'true');
+// 0.27.0: ordering opens everywhere for the checkout flow (it is off by default and switched on per area at launch).
+admin('setting', 'feature.customer_ordering', 'true');
 execFileSync(process.execPath, [join(ROOT, 'apps/api/dist/admin.js'), 'set-login', '9000000001', 'owner.one'], { env, input: 'boss passphrase 0001' });
 
 const api = spawn(process.execPath, [join(ROOT, 'apps/api/dist/main.js')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -391,6 +393,18 @@ try {
   await owner.getByRole('button', { name: 'Add to cart' }).click();
   await owner.getByText('Total ₹4,499').waitFor();
   await shot(owner, 'shop-cart');
+  // 0.27.0: check out, pay in the sandbox, and find the placed order.
+  await owner.getByRole('link', { name: 'Check out' }).click();
+  await owner.getByLabel('Delivery address').fill('12 Main Road, HSR Layout, Bengaluru');
+  await owner.getByLabel('Mobile number').fill('9000000001');
+  await owner.getByRole('button', { name: /Place order/ }).click();
+  await owner.getByRole('button', { name: 'Pay in the sandbox' }).click();
+  await owner.getByText('Thank you. Your order is placed.').waitFor();
+  await shot(owner, 'checkout-paid');
+  await owner.getByRole('link', { name: 'See my orders' }).click();
+  await owner.getByRole('cell', { name: /OD-100001/ }).click();
+  await owner.getByText('Mixer grinder 750 W').first().waitFor();
+  await shot(owner, 'order');
 
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
@@ -409,7 +423,7 @@ try {
   await owner.waitForURL('**/console/login/');
 
   if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
-  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts, partners, import, assortment, academy, stock and shop flows in the console on port ${port}`);
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts, partners, import, assortment, academy, stock, shop, checkout and order flows in the console on port ${port}`);
 } catch (error) {
   console.error('✗ ' + (error.stack ?? error));
   if (problems.length) console.error(problems.join('\n'));

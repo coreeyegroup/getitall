@@ -9,8 +9,8 @@ note. The owner asked on 8 Dec 2026 to build, merge and push it in versioned inc
 | Release | Scope | State |
 |---|---|---|
 | 0.26.0 | Stock locations, append-only stock ledger and levels, reservations, write-offs with a second person; shop search and product pages for a place; one cart per person and account, priced line by line, checked against stock and split by seller | Done |
-| 0.27.0 | Checkout: orders split by seller, stock held while paying, two payment gateways (Razorpay, Cashfree) and a sandbox behind one adapter, cash on delivery, signed webhooks, payment ledger, expiry of unpaid checkouts | Next |
-| 0.28.0 | Seller order flow (accept, pack, dispatch), courier adapter and tracking, GST invoices per seller, returns, refunds through the gateway (second person above a limit), credit notes, Phase 3 exit test | Planned |
+| 0.27.0 | Checkout: orders split by seller, stock held while paying, two payment gateways (Razorpay, Cashfree) and a sandbox behind one adapter, cash on delivery, signed webhooks, payment ledger, expiry of unpaid checkouts | Done |
+| 0.28.0 | Seller order flow (accept, pack, dispatch), courier adapter and tracking, GST invoices per seller, returns, refunds through the gateway (second person above a limit), credit notes, Phase 3 exit test | Next |
 
 ## How the leaders do it, and what GETITALL takes
 
@@ -29,6 +29,28 @@ the published data models of Shopify, Medusa and commercetools; the marketplace 
 customer never sees: the price they pay is the one the resolver gives at that moment (never a client value), the
 stock they pay for is held for them, and the money can always be traced line by line to an order, invoice, refund
 and credit note. Each 0.2x release keeps those three in code and tests; everything else is a setting.
+
+## 0.27.0 deliverables
+
+| Deliverable | State | Where |
+|---|---|---|
+| Checkout of the caller's cart: one order per seller (OD-…) under one checkout and payment (CO-…); each line frozen with its resolver price, GST rate, HSN, seller list and return days | Done | migration 009, `orders/orders.service.ts`, console Checkout |
+| Safe to repeat: the same idempotency key returns the same checkout; a cart changed since it was shown is refused (`cart_changed`) | Done | same |
+| Ordering only where `feature.customer_ordering` is on at the place | Done (off by default; switch on per area at launch) | same |
+| Stock held per order while paying (`checkout.payment_minutes`, 15) and kept from payment to dispatch; unpaid checkouts expire every minute (and before each checkout), cancelling the orders and releasing the stock | Done | same, `inventory` |
+| A payment that arrives after expiry places the orders when the stock can be held again; otherwise the checkout is marked for refund | Done (refund itself in 0.28.0) | same |
+| Two gateways behind one adapter: Razorpay (Orders API; webhook `X-Razorpay-Signature`, hex HMAC-SHA256 of the raw body with the webhook secret) and Cashfree (PG API 2023-08-01; `x-webhook-signature`, base64 HMAC-SHA256 of timestamp + raw body with the client secret); a sandbox for tests and staging that is refused on production | Done; keys in `platform.env` | `payments/gateways.ts` |
+| Gateway per place (`payments.gateway`, sandbox) with a second gateway (`payments.gateway_fallback`, none) used when the first has no keys or does not answer | Done | `payments/payments.service.ts` |
+| Webhooks read as raw bytes, signature checked first, each event stored once, amount and order matched against our record (a mismatch is recorded and changes nothing); the customer's return asks the gateway, never the browser | Done | same |
+| Cash on delivery per place (`payments.cod_enabled`, off) up to `payments.cod_max_paise` (₹5,000) | Done | same |
+| Append-only money ledger (captures; COD collections and refunds from 0.28.0); append-only order history | Done (database triggers) | migration 009 |
+| Buyers see their orders (and their accounts'); seller staff see only their partner's orders; staff with `orders:read` see orders in their places; the buyer or staff cancel an unpaid or cash-on-delivery order before dispatch | Done | console Orders |
+| Permissions `orders:read`, `orders:manage`, `payments:read` | Done | migration 009 |
+
+Not in 0.27.0 (kept open): the Razorpay and Cashfree payment windows in the console (their scripts belong to the
+customer website and apps; the API returns what they need in `paymentClient`, and a hosted payment link is an
+option for the exit test), account buying rules (approval above an amount, budgets) and credit terms (Phase 5),
+payment return URLs (to be read from the domain list per DEC-38 when the customer website takes payments).
 
 ## 0.26.0 deliverables
 
