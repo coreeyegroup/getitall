@@ -52,6 +52,9 @@ const ITEM = `i.id, i.kind, i.category_id as "categoryId", c.name as "categoryNa
   i.status, i.version, i.draft_state as "draftState", i.approval_id as "approvalId", i.published_at as "publishedAt", i.created_at as "createdAt", i.updated_at as "updatedAt"`;
 const ITEM_FROM = `catalogue.items i join catalogue.categories c on c.id = i.category_id left join catalogue.brands b on b.id = i.brand_id`;
 
+/** JSON with keys sorted at every level (PostgreSQL jsonb does not keep key order), to compare two listings. */
+const stableJson = (value: unknown): string => JSON.stringify(value, (_key, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
+
 @Injectable()
 export class CatalogueService implements OnModuleInit {
   constructor(
@@ -272,6 +275,10 @@ export class CatalogueService implements OnModuleInit {
 
   async getItem(actor: Actor, id: string, db: Db = this.db.pool) {
     this.requireRead(actor);
+    return this.loadItem(db, id);
+  }
+
+  private async loadItem(db: Db, id: string) {
     const item = (await db.query(`select ${ITEM}, i.content, i.draft from ${ITEM_FROM} where i.id = $1`, [id])).rows[0];
     if (!item) throw notFound('Item');
     const variants = (await db.query(
@@ -503,6 +510,72 @@ export class CatalogueService implements OnModuleInit {
     );
     await this.audit.write(client, actor, meta, { action: 'catalogue.item.published', subjectType: 'catalogue.item', subjectId: id, detail: { version: rows[0].version, name, variants: draft.variants.length, ...extra } });
     return { id, version: rows[0].version, status: rows[0].status };
+  }
+
+  // ── bulk imports (the imports module calls these inside its own transaction, after its own permission check) ──
+  /** Items by code, with what an import needs to know about each. */
+  async importTargets(db: Db, codes: readonly string[]) {
+    const rows = (await db.query(`select id, code, kind, category_id as "categoryId", status, version, draft_state as "draftState" from catalogue.items where code = any($1::text[])`, [codes])).rows;
+    return new Map(rows.map((r) => [r.code as string, r as { id: string; code: string; kind: 'product' | 'service'; categoryId: string; status: string; version: number; draftState: string | null }]));
+  }
+
+  /** The live listing of an item as a draft (ids of variants and packs kept), or null if it was never published. */
+  async liveDraft(db: Db, id: string): Promise<Draft | null> {
+    const item = await this.loadItem(db, id);
+    return item.live ? normaliseDraft(item.kind, item.live).draft : null;
+  }
+
+  /** The attributes a category's items carry (its own and every parent's). */
+  async categoryAttributes(db: Db, categoryId: string) {
+    const category = (await db.query(`select path, kind, status from catalogue.categories where id = $1`, [categoryId])).rows[0];
+    if (!category) return null;
+    const attributes = (await db.query<AttributeDef>(
+      `select a.code, a.name, a.type, a.options, a.required, a.variant from catalogue.attributes a join catalogue.categories c on c.id = a.category_id
+        where a.category_id = any($1::uuid[]) and a.status = 'active' order by array_length(c.path, 1), a.sort_order, a.code`, [category.path])).rows;
+    return { kind: category.kind as string, status: category.status as string, attributes };
+  }
+
+  /** Creates the item when new, then publishes a complete draft; returns the problems instead when it is not complete. */
+  async importPublish(client: PoolClient, actor: AnyActor, meta: RequestMeta, input: { itemId: string | null; categoryId: string; code: string; draft: Draft; extra: Record<string, unknown> }):
+    Promise<{ problems: Array<{ field: string; message: string }> } | { id: string; version: number; created: boolean }> {
+    let id = input.itemId;
+    let kind: 'product' | 'service' = 'product';
+    let categoryId = input.categoryId;
+    if (id) {
+      const item = (await client.query(`select kind, category_id from catalogue.items where id = $1 for update`, [id])).rows[0];
+      kind = item.kind; categoryId = item.category_id;
+    }
+    const problems = await this.problemsFor(client, kind, categoryId, input.draft);
+    if (problems.length) return { problems };
+    const created = !id;
+    if (!id) {
+      id = uuidv7();
+      const by = 'personId' in actor ? actor.personId : null;
+      await client.query(`insert into catalogue.items (id, kind, category_id, code, name, created_by, updated_by) values ($1, 'product', $2, $3, $4, $5, $5)`, [id, categoryId, input.code, input.draft.name || input.code, by]);
+      await this.audit.write(client, actor, meta, { action: 'catalogue.item.created', subjectType: 'catalogue.item', subjectId: id, detail: { kind: 'product', categoryId, code: input.code, ...input.extra } });
+    }
+    const published = await this.publish(client, actor, meta, id, input.draft, input.extra);
+    return { id, version: published.version, created };
+  }
+
+  /** Undoes one item of an import: retires an item it added, or republishes what was live before it updated one. */
+  async importRevert(client: PoolClient, actor: AnyActor, meta: RequestMeta, input: { itemId: string; action: 'added' | 'updated'; before: Draft | null; after: Draft | null; afterVersion: number; extra: Record<string, unknown> }): Promise<string | null> {
+    const item = (await client.query(`select code, status, version, draft_state from catalogue.items where id = $1 for update`, [input.itemId])).rows[0];
+    if (!item) return 'it no longer exists';
+    if (item.draft_state) return `${item.code} has a draft in progress`;
+    // Published again since: still fine if what is live is exactly what the import left (a later import was reverted).
+    if (item.version !== input.afterVersion && (!input.after || stableJson(await this.liveDraft(client, input.itemId)) !== stableJson(input.after))) {
+      return `${item.code} was changed and published again after the import`;
+    }
+    if (input.action === 'added') {
+      if (item.status === 'retired') return null;
+      await client.query(`update catalogue.items set status = 'retired', updated_at = now() where id = $1`, [input.itemId]);
+      await this.audit.write(client, actor, meta, { action: 'catalogue.item.retired', subjectType: 'catalogue.item', subjectId: input.itemId, detail: { from: item.status, ...input.extra } });
+      return null;
+    }
+    if (!input.before) return `${item.code} has nothing to go back to`;
+    await this.publish(client, actor, meta, input.itemId, input.before, input.extra);
+    return null;
   }
 
   // ── availability by place ───────────────────────────────────────────────────────────────────────────────────────

@@ -16,7 +16,7 @@
  *   account number unsealed or show it, let an expired or unverified licence count, or show a partner's file to
  *   anyone outside its place scope who is not its own staff.
  * Dependencies: core (db, access, errors), audit, approvals, settings, identity/totp (sealing), ./rules, ../pricing/rules
- *   (GSTIN). Consumers: partners.controller, catalogue (availability), pricing (offers in the price answer).
+ *   (GSTIN), academy (skills a service needs). Consumers: partners.controller, catalogue (availability), pricing (offers in the price answer).
  */
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { uuidv7 } from '@getitall/db';
@@ -32,6 +32,7 @@ import { SettingsService } from '../settings/settings.service';
 import { encrypt } from '../identity/totp';
 import { RUNTIME_ENV } from '../tokens';
 import { gstinValid } from '../pricing/rules';
+import { AcademyService } from '../academy/academy.service';
 import {
   accountNumberProblem, coverageDepth, docLabel, documentProblem, PARTNER_TYPES, readinessProblems, splitCodes, TYPE_LABEL, TYPE_SETTING, typeFits,
   type DocumentFact, type PartnerType,
@@ -73,6 +74,7 @@ export class PartnersService implements OnModuleInit {
     private readonly approvals: ApprovalsService,
     private readonly settings: SettingsService,
     @Inject(RUNTIME_ENV) private readonly env: RuntimeEnv,
+    private readonly academy: AcademyService,
   ) {}
 
   onModuleInit(): void {
@@ -698,15 +700,19 @@ export class PartnersService implements OnModuleInit {
     const target = await this.access.target(nodeId, db);
     const place = (await db.query(`select pincodes from geography.nodes where id = $1`, [nodeId])).rows[0];
     const item = (await db.query(
-      `select i.kind, c.path as "categoryPath", i.brand_id as "brandId", b.name as "brandName", coalesce(b.authorised_sellers_only, false) as "authorisedOnly", b.owner_partner_id as "brandOwnerId"
+      `select i.kind, coalesce(i.content #> '{service,skills}', '[]'::jsonb) as skills, c.path as "categoryPath", i.brand_id as "brandId", b.name as "brandName", coalesce(b.authorised_sellers_only, false) as "authorisedOnly", b.owner_partner_id as "brandOwnerId"
          from catalogue.items i join catalogue.categories c on c.id = i.category_id left join catalogue.brands b on b.id = i.brand_id where i.id = $1`, [itemId])).rows[0];
     const requiredDocs = (await db.query(`select distinct unnest(required_documents) as doc from catalogue.categories where id = any($1::uuid[])`, [item.categoryPath])).rows.map((r) => r.doc as string);
     const ids = [...new Set(offers.map((o) => o.partnerId as string))];
-    const [coverage, approved, docs] = await Promise.all([
+    const skills = item.kind === 'service' && Array.isArray(item.skills) ? (item.skills as string[]) : [];
+    const gateSkills = skills.length > 0 && (await this.settings.value<boolean>('academy.skills_required', nodeId, db));
+    const [coverage, approved, docs, crew] = await Promise.all([
       db.query(`select partner_id as "partnerId", node_id as "nodeId", pincodes from partners.coverage where partner_id = any($1::uuid[]) and status = 'active'`, [ids]),
       db.query(`select partner_id as "partnerId", category_id as "categoryId" from partners.categories where partner_id = any($1::uuid[]) and status = 'approved'`, [ids]),
       this.documentFacts(db, ids),
+      gateSkills ? db.query(`select partner_id as "partnerId", person_id as "personId" from partners.staff where partner_id = any($1::uuid[]) and status = 'active' and role in ('owner', 'technician')`, [ids]) : Promise.resolve({ rows: [] as Array<{ partnerId: string; personId: string }> }),
     ]);
+    const held = gateSkills ? await this.academy.skillsHeld(db, [...new Set(crew.rows.map((c) => c.personId))]) : new Map<string, Set<string>>();
     const today = indiaToday(at);
     const eligible: EligibleOffer[] = [];
     const blocked: Array<{ offerId: string; partnerId: string; partnerName: string; reasons: string[] }> = [];
@@ -723,6 +729,13 @@ export class PartnersService implements OnModuleInit {
       for (const doc of requiredDocs) {
         const problem = documentProblem(partnerDocs, doc, today, { categoryPath: item.categoryPath });
         if (problem) reasons.push(problem);
+      }
+      if (gateSkills) {
+        const team = crew.rows.filter((c) => c.partnerId === o.partnerId).map((c) => held.get(c.personId) ?? new Set<string>());
+        if (!team.some((h) => skills.every((code) => h.has(code)))) {
+          const missing = skills.filter((code) => !team.some((h) => h.has(code)));
+          reasons.push(`no one on the partner's team holds ${missing.length ? missing.join(', ') : `all of ${skills.join(', ')}`} (the academy test grants it)`);
+        }
       }
       if (item.authorisedOnly && item.brandOwnerId !== o.partnerId) {
         const problem = documentProblem(partnerDocs, 'brand_authorisation', today, { brandId: item.brandId });

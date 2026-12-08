@@ -4,7 +4,7 @@
  * Why it exists: every business module (identity, geography, settings, catalogue, orders, ...) plugs in here, so
  *   the whole platform runs as one process with one deploy, while each module keeps its own boundary.
  * Purpose: provide the validated settings, the release info and (when configured) the PostgreSQL pool to every
- *   module; register the platform-core services and controllers (Phase 1) the catalogue, accounts, pricing and partners (Phase 2), the global login guard and the
+ *   module; register the platform-core services and controllers (Phase 1) the catalogue, accounts, pricing, partners, academy and imports (Phase 2), the global login guard and the
  *   problem-details error filter; close the pool on shutdown.
  * Must never: hold business rules, or create a second database pool per module.
  * Dependencies: @nestjs/common, @getitall/env, @getitall/db. Consumers: main.ts, tests.
@@ -36,6 +36,12 @@ import { PricingController } from './pricing/pricing.controller';
 import { PricingService } from './pricing/pricing.service';
 import { PartnersController } from './partners/partners.controller';
 import { PartnersService } from './partners/partners.service';
+import { AcademyController } from './academy/academy.controller';
+import { AcademyService } from './academy/academy.service';
+import { AssortmentsController } from './catalogue/assortments.controller';
+import { AssortmentsService } from './catalogue/assortments.service';
+import { ImportsController } from './imports/imports.controller';
+import { ImportsService } from './imports/imports.service';
 import {
   ApprovalsController, AuditController, AuthController, GeographyController, IdentityController, SearchController, SettingsController,
 } from './platform.controllers';
@@ -47,10 +53,10 @@ export class AppModule implements OnApplicationShutdown {
   static forRoot(env: RuntimeEnv, release: ReleaseInfo): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController, AccountsController, PricingController, PartnersController],
+      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController, AccountsController, PricingController, PartnersController, AcademyController, AssortmentsController, ImportsController],
       providers: [
         DbService, AccessService, AuditService, ApprovalsService, GeographyService, SettingsService, IdentityService,
-        MessagingService, AuthService, SearchService, CatalogueService, AccountsService, PricingService, PartnersService,
+        MessagingService, AuthService, SearchService, CatalogueService, AccountsService, PricingService, PartnersService, AcademyService, AssortmentsService, ImportsService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: ProblemFilter },
         { provide: RUNTIME_ENV, useValue: env },

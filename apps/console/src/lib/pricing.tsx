@@ -134,3 +134,20 @@ export function PersonPicker({ value, onChange, label = 'Person' }: { value: str
     </div>
   );
 }
+
+/** Picks a published listing (product or service) by name or code; returns its id. */
+export function ItemPicker({ value, onChange, kind, label = 'Listing' }: { value: string | null; onChange: (id: string | null, name?: string) => void; kind?: 'product' | 'service'; label?: string }) {
+  const [q, setQ] = useState('');
+  const items = useLoad(() => (q.trim().length >= 2 ? api.get<{ data: ItemSummary[] }>(`/catalogue/items${query({ q: q.trim(), kind: kind ?? null, limit: 30 })}`).then((r) => r.data.filter((i) => i.version > 0 && i.status !== 'retired')) : Promise.resolve([])), [q, kind]);
+  return (
+    <div className="row">
+      <Field label="Find a listing"><input type="search" aria-label="Find a listing" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a name or code" /></Field>
+      <Field label={label}>
+        <select aria-label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value || null, items.data?.find((i) => i.id === e.target.value)?.name)}>
+          <option value="">Choose…</option>
+          {items.data?.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.code})</option>)}
+        </select>
+      </Field>
+    </div>
+  );
+}

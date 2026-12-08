@@ -340,6 +340,29 @@ try {
   await checker.getByText('LLP deed and address proof seen').first().waitFor();
   await shot(checker, 'partner-verified');
 
+  // 0.25.0: bulk import checks a file and lists errors by row; assortments, AMC templates and the academy open.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Bulk import' }).click();
+  await owner.getByLabel('Category').selectOption({ label: 'Home appliances' });
+  await owner.getByLabel('CSV file').setInputFiles({ name: 'mixers.csv', mimeType: 'text/csv', buffer: Buffer.from('item_code,name,variant_code,mrp_rupees\nmixer-2,Mixer two,white,abc\n') });
+  await owner.getByRole('button', { name: 'Check the file' }).click();
+  await owner.getByRole('heading', { name: 'IMP-1001' }).waitFor();
+  await owner.getByText('mrp_rupees must be an amount in rupees').waitFor();
+  check(await owner.getByRole('button', { name: 'Apply' }).count() === 0, 'a file with errors cannot be applied');
+  await shot(owner, 'bulk-import-errors');
+  await owner.getByRole('navigation').getByRole('link', { name: 'Assortments' }).click();
+  await owner.getByRole('button', { name: 'New assortment' }).click();
+  dialog = owner.locator('dialog[open]');
+  await dialog.getByLabel('Name').fill('Hospital approved list');
+  await dialog.getByRole('button', { name: 'Create assortment' }).click();
+  await owner.getByRole('heading', { name: 'Hospital approved list', exact: true }).waitFor();
+  await shot(owner, 'assortment');
+  await owner.getByRole('navigation').getByRole('link', { name: 'AMC templates' }).click();
+  await owner.getByText('No AMC templates yet.').waitFor();
+  await owner.getByRole('navigation').getByRole('link', { name: 'Academy' }).click();
+  await owner.getByRole('heading', { name: 'My skills' }).waitFor();
+  await owner.getByRole('heading', { name: 'Who holds which skill' }).waitFor();
+  await shot(owner, 'academy');
+
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
   await logIn(lead, 'city.lead', 'first passphrase 0002', 'City Lead', 'my own passphrase 0002');
@@ -357,7 +380,7 @@ try {
   await owner.waitForURL('**/console/login/');
 
   if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
-  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts and partners flows in the console on port ${port}`);
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts, partners, import, assortment and academy flows in the console on port ${port}`);
 } catch (error) {
   console.error('✗ ' + (error.stack ?? error));
   if (problems.length) console.error(problems.join('\n'));
