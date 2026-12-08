@@ -64,6 +64,19 @@ rate in basis points, packaged-goods flag, return days, buyer types, seller docu
 types, minimum, maximum and step quantities), `addons`, and `availability` (append-only switches by subject and
 place: on, off, inherit, buyer types, dates). The earlier plan below remains the direction for offers (0.24.0).
 
+### fulfilment, invoicing and refunds (built in 0.28.0, migration 010)
+- `fulfilment.shipments` (SH-…, one per dispatched order: courier adapter, courier name, AWB unique per courier,
+  tracking link, the locations the stock left, status, cash to collect, delivered time), `fulfilment.tracking`
+  (append-only), `fulfilment.returns` (RT-…: status requested, approved, rejected, received; reason, restocked, totals)
+  and `fulfilment.return_lines` (append-only: order line, quantity, units, amounts).
+- `invoicing.counters` (next number per series: seller prefix `GI` or `P<partner number>`, financial year, `C` for
+  credit notes), `invoicing.documents` (tax invoice or credit note, never edited: number of at most 16 characters,
+  financial year, order, return, invoice it credits, seller and buyer names, GSTINs and addresses, seller state, place
+  of supply, intra- or inter-state, taxable, CGST, SGST, IGST, total), `invoicing.lines` (per order line, never edited).
+- `payments.refunds` (RF-…: payment, order, return, cause rejected, cancelled, returned or late payment, amount, route
+  gateway or bank transfer, status, gateway refund id, bank reference, approval); refunds also write negative
+  `payments.entries`.
+
 ### orders and payments (built in 0.27.0, migration 009)
 - `orders.checkouts` (CO-…, buyer and account, cart, delivery area, address and phone, online or cash on delivery,
   totals, status, idempotency key, expiry), `orders.orders` (OD-…, one per seller, status, totals), `orders.lines`

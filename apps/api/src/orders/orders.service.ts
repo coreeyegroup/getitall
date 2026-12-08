@@ -10,11 +10,13 @@
  *   dispatch (cash on delivery); create the payment and open the gateway order after commit; on capture, place the
  *   orders and keep the stock (a payment that arrives after expiry places the orders if the stock can be held again,
  *   otherwise marks the checkout for refund); expire unpaid checkouts and release their stock; show orders to their
- *   buyer, their seller's staff and staff in scope; cancel unpaid or cash-on-delivery orders before dispatch.
+ *   buyer, their seller's staff and staff in scope (other modules add their facts to the order page through
+ *   `addDetail`); cancel an order before dispatch (money paid online goes back automatically); refund a checkout that
+ *   was paid too late to be placed.
  * Must never: take a price from the client, place an order whose payment was not captured (except cash on delivery),
  *   let a seller see another seller's order, or change an order without writing its history in the same transaction.
  * Dependencies: core (db, access, errors, validate), audit, settings, cart, inventory, payments. Consumers:
- *   orders.controller, fulfilment (0.28.0).
+ *   orders.controller, fulfilment.
  */
 import { Inject, Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { uuidv7 } from '@getitall/db';
@@ -36,6 +38,7 @@ import { PaymentsService, type CapturedPayment } from '../payments/payments.serv
 export interface CheckoutInput {
   organisationId: string | null; address: string; contactName?: string | null; contactPhone: string; paymentMethod: 'online' | 'cod'; idempotencyKey: string; cartVersion?: number;
 }
+type DetailSource = (db: Db, actor: Actor, order: any, as: 'buyer' | 'seller' | 'staff') => Promise<Record<string, unknown>>;
 export const ORDER_STATUSES = ['awaiting_payment', 'placed', 'accepted', 'rejected', 'packed', 'dispatched', 'delivered', 'cancelled', 'returned'] as const;
 
 const ORDER = `o.id, o.number, o.checkout_id as "checkoutId", c.number as "checkoutNumber", o.person_id as "personId", pe.name as "buyerName", o.organisation_id as "organisationId",
@@ -52,6 +55,7 @@ const LINE = `l.id, l.variant_id as "variantId", l.pack_id as "packId", l.quanti
 export class OrdersService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger('orders');
   private timer: NodeJS.Timeout | null = null;
+  private readonly details: DetailSource[] = [];
 
   constructor(
     private readonly db: DbService,
@@ -68,12 +72,18 @@ export class OrdersService implements OnModuleInit, OnApplicationShutdown {
     this.payments.handleCaptured((client, payment) => this.captured(client, payment));
     // Unpaid checkouts expire on the API's own clock (every minute) and before every checkout.
     if (this.db.configured && this.env.environment !== 'test') {
-      this.timer = setInterval(() => { void this.expireDue().catch((error) => this.logger.warn(`expiry sweep failed: ${(error as Error).message}`)); }, 60_000);
+      this.timer = setInterval(() => {
+        void this.expireDue().catch((error) => this.logger.warn(`expiry sweep failed: ${(error as Error).message}`));
+        void this.payments.sweep().catch((error) => this.logger.warn(`refund sweep failed: ${(error as Error).message}`));
+      }, 60_000);
       this.timer.unref();
     }
   }
 
   onApplicationShutdown(): void { if (this.timer) clearInterval(this.timer); }
+
+  /** Another module (fulfilment) adds its facts to the order page. */
+  addDetail(source: DetailSource): void { this.details.push(source); }
 
   // ── who may see an order ─────────────────────────────────────────────────────────────────────────────────────
   private async sellerStaffOf(db: Db, personId: string): Promise<string[]> {
@@ -264,8 +274,9 @@ export class OrdersService implements OnModuleInit, OnApplicationShutdown {
     const as = await this.role(this.db.pool, actor, { personId: checkout.personId, organisationId: checkout.organisationId, sellerId: null, nodePath: checkout.nodePath });
     const orders = (await this.db.pool.query(`select ${ORDER} from ${ORDER_FROM} where o.checkout_id = $1 order by o.number`, [id])).rows;
     const payment = await this.payments.view(this.db.pool, id, as === 'staff' && this.access.can(actor, 'payments:read', { path: checkout.nodePath }));
+    const refunds = await this.payments.refundsFor(this.db.pool, { checkoutId: id });
     const { nodePath: _p, ...rest } = checkout;
-    return { ...rest, orders: orders.map(({ nodePath: _n, ...o }) => o), payment };
+    return { ...rest, orders: orders.map(({ nodePath: _n, ...o }) => o), payment, refunds };
   }
 
   async confirmPayment(actor: Actor, meta: RequestMeta, checkoutId: string) {
@@ -316,31 +327,56 @@ export class OrdersService implements OnModuleInit, OnApplicationShutdown {
       this.db.pool.query(`select ${LINE} from orders.lines l where l.order_id = $1 order by l.item_name, l.variant_name`, [id]),
       this.db.pool.query(`select status, note, actor_label as "actorLabel", at from orders.events where order_id = $1 order by at, id`, [id]),
     ]);
+    const extra = await Promise.all(this.details.map((source) => source(this.db.pool, actor, order, as)));
     const { nodePath: _p, ...rest } = order;
-    return { ...rest, as, lines: lines.rows, events: events.rows };
+    return { ...rest, as, lines: lines.rows, events: events.rows, ...Object.assign({}, ...extra) };
   }
 
   async orderLines(db: Db, orderId: string) {
     return (await db.query(`select ${LINE} from orders.lines l where l.order_id = $1 order by l.item_name, l.variant_name`, [orderId])).rows;
   }
 
-  /** The buyer (or staff with orders:manage) cancels an order that is not paid online and not yet dispatched. */
+  /** When every order of a checkout is cancelled or rejected before payment or delivery, the checkout closes too. */
+  async closeIfNothingLeft(client: PoolClient, checkoutId: string) {
+    const left = (await client.query(`select count(*)::int as n from orders.orders where checkout_id = $1 and status not in ('cancelled', 'rejected')`, [checkoutId])).rows[0].n;
+    if (left > 0) return;
+    await client.query(`update orders.checkouts set status = 'cancelled', updated_at = now() where id = $1 and status in ('awaiting_payment', 'placed')`, [checkoutId]);
+    await this.payments.close(client, checkoutId, 'cancelled');
+  }
+
+  /** The buyer (or staff with orders:manage) cancels an order before dispatch; money paid online goes back. */
   async cancel(actor: Actor, meta: RequestMeta, id: string, reason: string) {
-    return this.db.tx(async (client) => {
+    const result = await this.db.tx(async (client) => {
       const order = await this.loadOrder(client, id, true);
       const as = await this.role(client, actor, order, 'orders:manage').catch(() => this.role(client, actor, order));
       if (as === 'seller') throw forbidden('A seller rejects an order instead of cancelling it.');
+      if (as === 'staff' && !this.access.can(actor, 'orders:manage', { path: order.nodePath })) throw forbidden();
       if (!['awaiting_payment', 'placed', 'accepted', 'packed'].includes(order.status)) throw conflict(`An order that is ${order.status} cannot be cancelled.`, 'not_cancellable');
-      const paid = (await client.query(`select status from payments.payments where checkout_id = $1`, [order.checkoutId])).rows[0];
-      if (paid?.status === 'captured') throw conflict('This order is paid online: cancelling it needs a refund, which comes with 0.28.0.', 'refund_needed');
       await this.inventory.releaseRef(client, actor, 'order', id, `Cancelled: ${reason}`);
       await this.setStatus(client, actor, meta, order, 'cancelled', reason);
-      const left = (await client.query(`select count(*)::int as n from orders.orders where checkout_id = $1 and status <> 'cancelled'`, [order.checkoutId])).rows[0].n;
-      if (left === 0) {
-        await client.query(`update orders.checkouts set status = 'cancelled', updated_at = now() where id = $1`, [order.checkoutId]);
-        await this.payments.close(client, order.checkoutId, 'cancelled');
-      }
-      return { id, status: 'cancelled' };
+      const refund = await this.payments.requestRefund(client, actor, meta, { checkoutId: order.checkoutId, orderId: id, returnId: null, cause: 'cancelled', amountPaise: order.totalGrossPaise, nodeId: order.nodeId, note: reason });
+      await this.closeIfNothingLeft(client, order.checkoutId);
+      return { id, status: 'cancelled', refund };
     });
+    if (result.refund) await this.payments.runQueued();
+    return result;
+  }
+
+  /** A checkout paid after it expired whose stock was gone: its money goes back (a second person above the limit). */
+  async refundCheckout(actor: Actor, meta: RequestMeta, checkoutId: string, note: string) {
+    const refund = await this.db.tx(async (client) => {
+      const checkout = (await client.query(`select c.id, c.number, c.status, c.node_id as "nodeId", n.path from orders.checkouts c join geography.nodes n on n.id = c.node_id where c.id = $1 for update of c`, [checkoutId])).rows[0];
+      if (!checkout) throw notFound('Checkout');
+      if (!this.access.can(actor, 'payments:refund', { path: checkout.path })) throw forbidden();
+      if (checkout.status !== 'needs_refund') throw conflict(`This checkout is ${checkout.status.replace(/_/g, ' ')}; only one marked for refund is refunded here.`, 'wrong_status');
+      const paid = await this.payments.forCheckout(client, checkoutId);
+      const asked = await this.payments.requestRefund(client, actor, meta, { checkoutId, orderId: null, returnId: null, cause: 'late_payment', amountPaise: paid?.capturedPaise ?? 0, nodeId: checkout.nodeId, note });
+      if (!asked) throw conflict('Nothing is left to refund on this checkout.', 'nothing_to_refund');
+      await client.query(`update orders.checkouts set status = 'cancelled', updated_at = now() where id = $1`, [checkoutId]);
+      await this.audit.write(client, actor, meta, { action: 'orders.checkout.refunded', subjectType: 'orders.checkout', subjectId: checkoutId, scopeNodeId: checkout.nodeId, detail: { number: checkout.number, refund: asked.number, note } });
+      return asked;
+    });
+    await this.payments.runQueued();
+    return { ...(await this.getCheckout(actor, checkoutId)), refund };
   }
 }

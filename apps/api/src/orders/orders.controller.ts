@@ -46,6 +46,14 @@ export class OrdersController {
     return this.orders.sandboxPay(actor, meta, id, outcome);
   }
 
+  @Post('checkout/:id/refund') @HttpCode(200)
+  refundCheckout(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = new Input(body);
+    const note = input.required('note', { max: 300 });
+    input.done();
+    return this.orders.refundCheckout(actor, meta, id, note);
+  }
+
   @Get('orders/mine')
   mine(@CurrentActor() actor: Actor, @Query() query: unknown) {
     const input = new Input(query);

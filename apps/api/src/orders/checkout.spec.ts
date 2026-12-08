@@ -75,7 +75,6 @@ test('Phase 3 checkout, payments and orders', { skip, timeout: 300_000 }, async 
   assert.deepEqual(detail.lines.map((l: Json) => [l.itemName, l.quantity, l.unitGrossPaise, l.hsnSac, l.gstRateBp, l.returnDays]), [['Floor cleaner 5 l', 2, 90000, '3402', 1800, 7]]);
   assert.deepEqual(detail.events.map((e: Json) => e.status), ['awaiting_payment', 'placed']);
   assert.equal((await ok(call(asha.token, 'GET', '/orders/mine'))).data.length, 2);
-  assert.equal((await call(asha.token, 'POST', `/orders/${getitallOrder.id}/cancel`, { reason: 'Changed my mind' })).body.code, 'refund_needed');
 
   // ── an unpaid checkout expires and releases the stock; a late payment holds it again ──
   await ok(call(asha.token, 'PUT', '/cart/lines', { variantId: citrus.id, quantity: 8 }));

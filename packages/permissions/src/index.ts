@@ -55,8 +55,9 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('catalogue:import', 'Check and apply bulk imports of products, and revert them', false, false),
   define('inventory:read', 'See stock locations, stock levels, the stock ledger and reservations in scope', true, true),
   define('orders:read', 'See orders, checkouts and their history for places in scope', true, true),
-  define('orders:manage', 'Act on orders for places in scope: cancel, and (from 0.28.0) fulfil and take returns', false, true),
-  define('payments:read', 'See payments, gateway events and the money ledger for places in scope', true, true),
+  define('orders:manage', 'Act on orders for places in scope: cancel, accept, reject, pack, dispatch, track, and decide and receive returns', false, true),
+  define('payments:read', 'See payments, gateway events, refunds and the money ledger for places in scope', true, true),
+  define('payments:refund', 'Approve refunds above the limit, refund a payment that arrived too late, and record bank-transfer refunds, in scope', false, true),
   define('inventory:manage', 'Create stock locations, receive, adjust and write off stock in scope (large write-offs need approval)', false, true),
 ];
 

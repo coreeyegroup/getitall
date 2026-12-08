@@ -4,6 +4,33 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.28.0] · 2026-12-08 · Agent: Claude
+- **Phase 3 complete: fulfilment, GST invoices, returns, refunds and credit notes** (DEC-40, MW-22;
+  `docs/rebuild/PHASE3.md`; migration 010, schemas `fulfilment` and `invoicing`, table `payments.refunds`).
+  - Seller order flow: accept, reject (stock released; money paid online refunded automatically), pack, dispatch, by
+    the selling partner's staff or `orders:manage`. Dispatch takes the held stock out of its location, books the
+    shipment through the courier adapter (manual courier and AWB, or sandbox off production) and issues the tax
+    invoice in the same transaction. Tracking: in transit, out for delivery, delivered (cash on delivery recorded as
+    collected), failed, returned to seller (restock, credit note, refund).
+  - GST invoices and credit notes: gap-free series per seller and financial year (`GI/26/1`, `P1001/26/1`, `…/C1`),
+    at most 16 characters; CGST and SGST inside a state, IGST across; seller GSTIN for the dispatch state, GETITALL's
+    from the new per-state setting `invoices.getitall_gstin`; never edited (database trigger). Console invoice page to
+    print or save as PDF.
+  - Returns within each category's return days (`returns.open`): asked by the buyer, approved and received by the
+    seller or staff, restocked to the location the stock left from (or not), credit note, refund; order marked
+    returned when every unit is back.
+  - Refunds: never more than was received; gateway refunds claimed before sending (never sent twice), finished by the
+    gateway's answer or its signed refund webhook; cash refunds by bank transfer with its reference; returns and late
+    payments above `payments.refund_approval_paise` (₹5,000) need a second person (`payments:refund`); a paid order
+    can now be cancelled before dispatch and is refunded automatically. Threats T33 and T34 covered.
+- Verified: `phase3.spec.ts` (the exit path search → pay → accept → pack → dispatch → deliver → return → refund with
+  stock, invoice and credit note; seller separation; CGST/SGST arithmetic and the financial year; rejection,
+  cancellation, cash on delivery, return to seller, second-person refund), `payments/gateways.spec.ts` (refund events),
+  every earlier test, the browser test (fulfil, invoice, return, refund), lint, types, both release checks.
+- Not verified: live Razorpay and Cashfree refunds (no keys here; the exit gate's real-money run needs the owner's
+  keys); interstate supply in the browser (covered by the arithmetic test only).
+- Next: Phase 4 (services and bookings), or a courier aggregator and buyer messages if the owner wants them first.
+
 ## [0.27.0] · 2026-12-08 · Agent: Claude
 - **Phase 3 checkout, payments and orders** (DEC-39, MW-21; `docs/rebuild/PHASE3.md`; migration 009, schemas `orders` and
   `payments`).

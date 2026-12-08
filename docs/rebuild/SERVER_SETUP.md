@@ -151,8 +151,8 @@ Direct provider adapters can be added later behind the same contract.
 | `GETITALL_SECRET_KEY` | created by the 0.19.0 deploy | 32 random bytes (base64) that encrypt authenticator secrets; back it up with the database |
 | `MESSAGING_PROVIDER` | `log` | `log` (no delivery; use `admin login-code`) or `webhook` (section 4b) |
 | `MESSAGING_WEBHOOK_URL`, `MESSAGING_WEBHOOK_SECRET` | unset | For `webhook` |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | unset | Razorpay keys (all three together); webhook URL `https://<console domain>/api/v1/payments/webhooks/razorpay`, events `payment.captured`, `payment.failed`, `order.paid`, `refund.processed` |
-| `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV` | unset, `sandbox` | Cashfree keys; `CASHFREE_ENV=production` for live money; webhook URL `https://<console domain>/api/v1/payments/webhooks/cashfree` |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | unset | Razorpay keys (all three together); webhook URL `https://<console domain>/api/v1/payments/webhooks/razorpay`, events `payment.captured`, `payment.failed`, `order.paid`, `refund.processed`, `refund.failed` |
+| `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV` | unset, `sandbox` | Cashfree keys; `CASHFREE_ENV=production` for live money; webhook URL `https://<console domain>/api/v1/payments/webhooks/cashfree`, events payment success and failure and refund status |
 
 Change a setting, then `sudo systemctl restart getitall-api getitall-worker` (or run the update).
 
