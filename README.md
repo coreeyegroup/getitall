@@ -6,6 +6,14 @@ Get It All is a Core Eye Group marketplace for physical products and local servi
 
 [Phase 0 blueprint](docs/phase-0/README.md) covers the architecture, workflows and launch gates.
 
+## New platform, Phase 3 complete: fulfilment, invoices, returns and refunds (0.28.0)
+
+Sellers accept, pack and dispatch their orders through a courier adapter with tracking; dispatch issues the GST
+invoice (CGST and SGST inside a state, IGST across states) from a gap-free series per seller and year; buyers return
+products within their return days; a received return restocks, issues a credit note and refunds the money (through
+the gateway, or by bank transfer for cash on delivery; a second person above a limit). The Phase 3 exit test runs an
+order from search to delivered to returned to refunded. Status: [PHASE3.md](docs/rebuild/PHASE3.md).
+
 ## New platform, Phase 3 checkout, payments and orders (0.27.0)
 
 Checkout splits a cart into one order per seller under one payment, holds the stock while the customer pays, and takes

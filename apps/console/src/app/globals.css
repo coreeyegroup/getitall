@@ -110,3 +110,9 @@ pre { background: var(--wash); border: 1px solid var(--line); border-radius: var
 .badge-verified { background: #e3f4ea; color: var(--ok); }
 .badge-applicant, .badge-requested, .badge-expiring, .badge-suspended { background: #fdf3df; color: var(--warn); }
 ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+
+/* Printing an invoice or credit note: only the document. */
+@media print {
+  aside.nav, header.top, .no-print { display: none !important; }
+  body, .card { background: #fff; box-shadow: none; border: none; }
+}

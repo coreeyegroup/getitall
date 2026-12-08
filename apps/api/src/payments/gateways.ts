@@ -27,11 +27,14 @@ export interface GatewayOrder {
 }
 export interface GatewayEvent {
   eventId: string;
-  kind: 'captured' | 'failed' | 'refunded' | 'other';
+  kind: 'captured' | 'failed' | 'refunded' | 'refund_failed' | 'other';
   gatewayOrderId: string | null;
   gatewayPaymentId: string | null;
   amountPaise: number | null;
   reason?: string;
+  /** Refund events: the gateway's refund id, and our own reference (RF-…) when the gateway echoes it. */
+  gatewayRefundId?: string | null;
+  refundReference?: string | null;
 }
 export interface GatewayStatus { state: 'paid' | 'pending' | 'failed'; gatewayPaymentId: string | null; amountPaise: number | null }
 export interface GatewayRefund { gatewayRefundId: string; state: 'processed' | 'pending' | 'failed' }
@@ -46,6 +49,8 @@ export interface PaymentGateway {
 }
 
 export class GatewayError extends Error {}
+/** The request may or may not have reached the gateway (network error or timeout): never assume either. */
+export class GatewayNoAnswer extends GatewayError {}
 
 /** 12345 → "123.45" (integer arithmetic only). */
 export function paiseToRupees(paise: number): string {
@@ -75,7 +80,7 @@ async function http(url: string, init: { method: string; headers: Record<string,
   try {
     response = await fetch(url, { method: init.method, headers: { 'content-type': 'application/json', ...init.headers }, body: init.body === undefined ? undefined : JSON.stringify(init.body), signal: AbortSignal.timeout(15_000) });
   } catch (error) {
-    throw new GatewayError(`the gateway did not answer (${(error as Error).name})`);
+    throw new GatewayNoAnswer(`the gateway did not answer (${(error as Error).name})`);
   }
   const text = await response.text();
   let data: any = null;
@@ -131,11 +136,13 @@ export class RazorpayGateway implements PaymentGateway {
     const body = JSON.parse(rawBody);
     const payment = body?.payload?.payment?.entity ?? null;
     const refund = body?.payload?.refund?.entity ?? null;
-    const kind = body.event === 'payment.captured' || body.event === 'order.paid' ? 'captured' : body.event === 'payment.failed' ? 'failed' : body.event === 'refund.processed' ? 'refunded' : 'other';
+    const kind = body.event === 'payment.captured' || body.event === 'order.paid' ? 'captured' : body.event === 'payment.failed' ? 'failed'
+      : body.event === 'refund.processed' ? 'refunded' : body.event === 'refund.failed' ? 'refund_failed' : 'other';
     return {
       eventId: headers['x-razorpay-event-id'] ?? `${body.event}:${payment?.id ?? refund?.id ?? body.created_at}`, kind,
       gatewayOrderId: payment?.order_id ?? body?.payload?.order?.entity?.id ?? null, gatewayPaymentId: payment?.id ?? refund?.payment_id ?? null,
       amountPaise: Number.isSafeInteger(refund?.amount ?? payment?.amount) ? (refund?.amount ?? payment?.amount) : null, reason: payment?.error_description ?? undefined,
+      gatewayRefundId: refund?.id ?? null, refundReference: refund?.receipt ?? refund?.notes?.refund ?? null,
     };
   }
   async status(gatewayOrderId: string): Promise<GatewayStatus> {
@@ -178,11 +185,14 @@ export class CashfreeGateway implements PaymentGateway {
     const body = JSON.parse(rawBody);
     const payment = body?.data?.payment ?? {};
     const refund = body?.data?.refund ?? null;
-    const kind = body.type === 'PAYMENT_SUCCESS_WEBHOOK' ? 'captured' : body.type === 'PAYMENT_FAILED_WEBHOOK' ? 'failed' : body.type === 'REFUND_STATUS_WEBHOOK' && refund?.refund_status === 'SUCCESS' ? 'refunded' : 'other';
+    const kind = body.type === 'PAYMENT_SUCCESS_WEBHOOK' ? 'captured' : body.type === 'PAYMENT_FAILED_WEBHOOK' ? 'failed'
+      : body.type === 'REFUND_STATUS_WEBHOOK' && refund?.refund_status === 'SUCCESS' ? 'refunded'
+        : body.type === 'REFUND_STATUS_WEBHOOK' && ['CANCELLED', 'FAILED'].includes(refund?.refund_status) ? 'refund_failed' : 'other';
     return {
       eventId: headers['x-idempotency-key'] ?? `${body.type}:${payment.cf_payment_id ?? refund?.cf_refund_id ?? headers['x-webhook-timestamp']}`, kind,
       gatewayOrderId: body?.data?.order?.order_id ?? refund?.order_id ?? null, gatewayPaymentId: payment.cf_payment_id !== undefined ? String(payment.cf_payment_id) : null,
-      amountPaise: rupeesToPaise(refund?.refund_amount ?? payment.payment_amount), reason: payment.payment_message ?? undefined,
+      amountPaise: rupeesToPaise(refund?.refund_amount ?? payment.payment_amount), reason: payment.payment_message ?? refund?.status_description ?? undefined,
+      gatewayRefundId: refund?.cf_refund_id !== undefined && refund?.cf_refund_id !== null ? String(refund.cf_refund_id) : null, refundReference: refund?.refund_id ?? null,
     };
   }
   async status(gatewayOrderId: string): Promise<GatewayStatus> {

@@ -223,6 +223,7 @@ try {
   await dialog.getByLabel('Code', { exact: true }).fill('home-appliances');
   await dialog.getByLabel('HSN code').fill('8509');
   await dialog.getByLabel('GST rate (%)').fill('18');
+  await dialog.getByLabel('Return window (days)').fill('10');
   await dialog.getByRole('button', { name: 'Add category' }).click();
   await owner.getByRole('heading', { name: 'Home appliances', exact: true }).waitFor();
   await shot(owner, 'catalogue-category');
@@ -405,6 +406,33 @@ try {
   await owner.getByRole('cell', { name: /OD-100001/ }).click();
   await owner.getByText('Mixer grinder 750 W').first().waitFor();
   await shot(owner, 'order');
+  // 0.28.0: GETITALL staff fulfil it (sandbox courier), the invoice opens, the buyer returns it, it is refunded.
+  await owner.getByRole('button', { name: 'Accept' }).click();
+  await owner.getByRole('button', { name: 'Mark packed' }).click();
+  await owner.getByRole('button', { name: 'Dispatch', exact: true }).click();
+  const dispatch = owner.getByRole('dialog', { name: 'Dispatch' });
+  await dispatch.getByRole('combobox').selectOption('sandbox');
+  await dispatch.getByRole('button', { name: 'Dispatch and issue invoice' }).click();
+  await owner.getByText(/SH-100001 · Sandbox courier · AWB SBX100001/).waitFor();
+  await owner.getByRole('button', { name: 'delivered', exact: true }).click(); // its optional note prompt is dismissed
+  await owner.getByRole('button', { name: 'Return items' }).waitFor();
+  const invoiceLink = owner.getByRole('link', { name: /Tax invoice GI\// });
+  const invoiceHref = await invoiceLink.getAttribute('href');
+  await owner.getByRole('button', { name: 'Return items' }).click();
+  const returning = owner.getByRole('dialog', { name: 'Return items' });
+  await returning.getByLabel(/Mixer grinder 750 W/).fill('1');
+  await returning.getByLabel('Why are you returning them?').fill('Too loud');
+  await returning.getByRole('button', { name: 'Ask for the return' }).click();
+  await owner.getByRole('cell', { name: /RT-100001/ }).waitFor();
+  await owner.getByRole('button', { name: 'Approve', exact: true }).click();
+  await owner.getByRole('button', { name: 'Received, back in stock' }).click();
+  await owner.getByText(/RF-100001 · ₹4,499/).waitFor();
+  await owner.getByRole('link', { name: /Credit note GI\// }).waitFor();
+  await shot(owner, 'order-returned');
+  await owner.goto(`${base}${invoiceHref}`);
+  await owner.getByRole('heading', { name: /Tax invoice GI\// }).waitFor();
+  await owner.getByText('Supply within the state: CGST and SGST.', { exact: false }).waitFor();
+  await shot(owner, 'invoice');
 
   // A city manager starts Places at their own city and can open what is inside it.
   const lead = await newPage();
@@ -423,7 +451,7 @@ try {
   await owner.waitForURL('**/console/login/');
 
   if (problems.length) throw new Error('browser console errors:\n' + problems.join('\n'));
-  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts, partners, import, assortment, academy, stock, shop, checkout and order flows in the console on port ${port}`);
+  console.log(`browser OK: owner and a second admin ran the Phase 1 gate, the catalogue, pricing, accounts, partners, import, assortment, academy, stock, shop, checkout, fulfilment, invoice and return flows in the console on port ${port}`);
 } catch (error) {
   console.error('✗ ' + (error.stack ?? error));
   if (problems.length) console.error(problems.join('\n'));

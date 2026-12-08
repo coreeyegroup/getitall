@@ -1,13 +1,14 @@
 /**
- * HTTP endpoints for payments (/api/v1/payments): gateway webhooks (public, signed) and the money ledger.
+ * HTTP endpoints for payments (/api/v1/payments): gateway webhooks (public, signed), the money ledger and refunds.
  *
  * Why it exists: gateways tell GETITALL that money arrived through signed webhooks; finance reads the ledger.
  * Purpose: hand the raw webhook body and headers to PaymentsService (the body is kept raw for the signature check;
- *   main.ts parses this route as raw bytes); list ledger entries for staff in scope.
+ *   main.ts parses this route as raw bytes); list ledger entries and refunds for staff in scope; record a bank
+ *   transfer for a cash refund; send a failed gateway refund again.
  * Must never: parse and re-serialise a webhook body before its signature is checked, or decide permissions.
  * Dependencies: payments.service, core (actor, validate). Consumers: app.module.
  */
-import { Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentActor, Meta, Public, type Actor, type RequestMeta } from '../core/actor';
 import { badRequest } from '../core/errors';
@@ -33,4 +34,23 @@ export class PaymentsController {
     input.done();
     return this.payments.ledger(actor, filter);
   }
+
+  @Get('refunds')
+  refunds(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    const input = new Input(query);
+    const filter = { status: input.oneOf('status', ['pending_approval', 'queued', 'sending', 'processing', 'awaiting_transfer', 'refunded', 'failed', 'rejected'] as const), limit: input.integer('limit', { min: 1, max: 500 }) ?? 100 };
+    input.done();
+    return this.payments.listRefunds(actor, filter);
+  }
+
+  @Post('refunds/:id/transferred') @HttpCode(200)
+  transferred(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = new Input(body);
+    const reference = input.required('reference', { max: 60 });
+    input.done();
+    return this.payments.markTransferred(actor, meta, id, reference);
+  }
+
+  @Post('refunds/:id/retry') @HttpCode(200)
+  retry(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string) { return this.payments.retry(actor, meta, id); }
 }

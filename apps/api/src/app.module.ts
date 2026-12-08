@@ -51,6 +51,9 @@ import { OrdersController } from './orders/orders.controller';
 import { OrdersService } from './orders/orders.service';
 import { PaymentsController } from './payments/payments.controller';
 import { PaymentsService } from './payments/payments.service';
+import { FulfilmentController } from './fulfilment/fulfilment.controller';
+import { FulfilmentService } from './fulfilment/fulfilment.service';
+import { InvoicingService } from './invoicing/invoicing.service';
 import {
   ApprovalsController, AuditController, AuthController, GeographyController, IdentityController, SearchController, SettingsController,
 } from './platform.controllers';
@@ -62,11 +65,11 @@ export class AppModule implements OnApplicationShutdown {
   static forRoot(env: RuntimeEnv, release: ReleaseInfo): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController, AccountsController, PricingController, PartnersController, AcademyController, AssortmentsController, ImportsController, InventoryController, CartController, OrdersController, PaymentsController],
+      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController, AccountsController, PricingController, PartnersController, AcademyController, AssortmentsController, ImportsController, InventoryController, CartController, OrdersController, PaymentsController, FulfilmentController],
       providers: [
         DbService, AccessService, AuditService, ApprovalsService, GeographyService, SettingsService, IdentityService,
         MessagingService, AuthService, SearchService, CatalogueService, AccountsService, PricingService, PartnersService, AcademyService, AssortmentsService, ImportsService,
-        InventoryService, CartService, ShopService, PaymentsService, OrdersService,
+        InventoryService, CartService, ShopService, PaymentsService, OrdersService, InvoicingService, FulfilmentService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: ProblemFilter },
         { provide: RUNTIME_ENV, useValue: env },

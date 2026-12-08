@@ -10,7 +10,7 @@ note. The owner asked on 8 Dec 2026 to build, merge and push it in versioned inc
 |---|---|---|
 | 0.26.0 | Stock locations, append-only stock ledger and levels, reservations, write-offs with a second person; shop search and product pages for a place; one cart per person and account, priced line by line, checked against stock and split by seller | Done |
 | 0.27.0 | Checkout: orders split by seller, stock held while paying, two payment gateways (Razorpay, Cashfree) and a sandbox behind one adapter, cash on delivery, signed webhooks, payment ledger, expiry of unpaid checkouts | Done |
-| 0.28.0 | Seller order flow (accept, pack, dispatch), courier adapter and tracking, GST invoices per seller, returns, refunds through the gateway (second person above a limit), credit notes, Phase 3 exit test | Next |
+| 0.28.0 | Seller order flow (accept, reject, pack, dispatch), courier adapter and tracking, GST invoices per seller, returns, refunds through the gateway or bank transfer (second person above a limit), credit notes, Phase 3 exit test | Done (exit test in code; the real-money run waits for live gateway keys) |
 
 ## How the leaders do it, and what GETITALL takes
 
@@ -29,6 +29,32 @@ the published data models of Shopify, Medusa and commercetools; the marketplace 
 customer never sees: the price they pay is the one the resolver gives at that moment (never a client value), the
 stock they pay for is held for them, and the money can always be traced line by line to an order, invoice, refund
 and credit note. Each 0.2x release keeps those three in code and tests; everything else is a setting.
+
+## Exit gate
+
+The blueprint's gate is a real-money order from search to delivered to returned to refunded with correct stock,
+invoice and credit note. `apps/api/src/phase3.spec.ts` runs exactly that path through the HTTP API on every change
+(sandbox gateway and courier), plus rejection, cancellation, cash on delivery, return-to-seller and the second-person
+refund. The same path with real money needs the owner's live Razorpay or Cashfree keys on the server, one low-value
+order paid with a real card or UPI, and its refund seen in the gateway dashboard: owner steps in the release notes.
+
+## 0.28.0 deliverables
+
+| Deliverable | State | Where |
+|---|---|---|
+| Seller order flow: accept (placed), reject with a reason (placed, accepted or packed: stock released, money paid online refunded automatically), pack (accepted), dispatch (packed); by the selling partner's owner, catalogue manager or accounts staff, or staff with `orders:manage` over the place; another seller gets 404 | Done | migration 010, `fulfilment/fulfilment.service.ts`, console Orders |
+| Courier adapter: manual (courier name, AWB, https tracking link; an AWB is used once per courier) and sandbox (off production); aggregator later on the same contract | Done | `fulfilment/couriers.ts` |
+| Tracking history (booked, in transit, out for delivery, delivered, failed, returned to seller); delivery records cash on delivery as collected; returned to seller restocks, issues a credit note and refunds | Done | same |
+| GST tax invoice at dispatch, in the same transaction: series per seller and financial year (`GI/26/1`, `P1001/26/1`), at most 16 characters, CGST and SGST inside a state, IGST across states, seller GSTIN for the dispatch state, buyer GSTIN from the account's site, place of supply; never edited (database trigger); printable page | Done | `invoicing/invoicing.service.ts`, console Invoice |
+| Returns: the buyer asks within each line's return days while `returns.open` is on (part of a line too); seller or staff approve or reject, then receive (restocked to the location it left from, or not sellable); credit note against the invoice; the order is marked returned when every unit is back | Done | `fulfilment` |
+| Refunds: capped at money received; gateway refunds queued, claimed before sending, finished by the gateway's answer or its signed webhook (`refund.processed`, Cashfree refund status), unclear answers left for a person; cash-on-delivery refunds by bank transfer with its reference; second person above `payments.refund_approval_paise` for returns and late payments; failed refunds sent again; a checkout paid too late refunded by finance | Done | `payments/payments.service.ts`, approvals `payments.refund` |
+| Settings `payments.refund_approval_paise` (₹5,000), `invoices.getitall_legal_name`, `invoices.getitall_gstin` and `invoices.getitall_address` (per state), `returns.open`; permission `payments:refund` | Done | `settings/registry.ts`, migration 010 |
+| Phase 3 exit test | Done | `phase3.spec.ts` |
+
+Not in 0.28.0 (kept open): a courier aggregator (Shiprocket or Delhivery) and courier webhooks for tracking; return
+pickups booked with a courier; e-invoicing (IRN) and e-way bills, needed once a seller's turnover or a consignment's
+value crosses the GST thresholds; seller payouts and commission settlement (Phase 5); messages to the buyer at each
+step (the notifications module carries them later); the gateways' payment windows on the customer website.
 
 ## 0.27.0 deliverables
 
