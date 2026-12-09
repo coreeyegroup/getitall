@@ -273,10 +273,10 @@ function NoteForm({ label, button, submit, onDone }: { label: string; button: st
 function DecideForm({ part, id, onDone }: { part: string; id: string; onDone: () => void }) {
   const [reason, setReason] = useState('');
   const { busy, error, run } = useAction();
-  const decide = (decision: 'verified' | 'rejected') => void run(() => api.post(`/partners/parts/${part}/${id}/decide`, { decision, reason }), onDone);
+  const decide = (decision: 'verified' | 'rejected') => void run(() => api.post(`/partners/parts/${part}/${id}/decide`, { decision, reason, alone: true }), onDone);
   return (
     <form onSubmit={(e) => { e.preventDefault(); decide('verified'); }}>
-      <p className="muted">Check it against the original document. Someone other than the person who entered it must decide.</p>
+      <p className="muted">Check it against the original document. Someone other than the person who entered it must decide, unless nobody else can (then your decision is marked as made alone in the audit log).</p>
       <Field label="What you checked, or why it is rejected"><textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} required minLength={3} maxLength={1000} /></Field>
       <ErrorNote error={error} />
       <div className="actions"><button disabled={busy}>Verify</button><button type="button" className="danger" disabled={busy || reason.trim().length < 3} onClick={() => decide('rejected')}>Reject</button></div>

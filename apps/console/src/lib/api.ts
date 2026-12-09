@@ -3,7 +3,7 @@
  *
  * Why it exists: every screen calls the API the same way: with the HttpOnly session cookie, the console header that
  *   proves the request came from the console (CSRF guard), and one error shape (RFC 9457 problem details).
- * Purpose: `api.get/post/patch/put`, the `Problem` error with field messages, and typed shapes the screens share.
+ * Purpose: `api.get/post/patch/put/delete`, the `Problem` error with field messages, and typed shapes the screens share.
  * Must never: store or read a session token in JavaScript, call another origin, or hide an error from the user.
  * Dependencies: browser fetch. Consumers: every console screen.
  */
@@ -45,6 +45,7 @@ export const api = {
   post: <T>(path: string, body: unknown = {}) => call<T>('POST', path, body),
   patch: <T>(path: string, body: unknown) => call<T>('PATCH', path, body),
   put: <T>(path: string, body: unknown) => call<T>('PUT', path, body),
+  delete: <T>(path: string) => call<T>('DELETE', path),
 };
 
 export const query = (params: Record<string, string | number | null | undefined>) => {
@@ -76,7 +77,7 @@ export interface PermissionDefinition { key: string; description: string; readOn
 export interface Approval {
   id: string; kind: string; summary: string; payload: Record<string, unknown>; scopeNodeId: string | null; requiredPermission: string;
   makerId: string; makerName: string; status: string; checkerId: string | null; checkerName: string | null; decidedAt: string | null;
-  reason: string | null; createdAt: string; canDecide?: boolean;
+  reason: string | null; createdAt: string; canDecide?: boolean; canDecideAlone?: boolean;
 }
 export interface Setting {
   key: string; label: string; description: string; group: string; ownerDepartment: string; scopes: string[]; risky: boolean;

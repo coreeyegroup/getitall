@@ -1,6 +1,6 @@
-# WhatsApp and Telegram customer support (0.29.0)
+# WhatsApp and Telegram customer support (0.29.0, console setup 0.30.0)
 
-Decision DEC-41, work item MW-23, threats T35 and T36. Architecture and benchmark: the Claude Doc
+Decisions DEC-41 and DEC-42, work items MW-23 and MW-24, threats T35 to T37. Architecture and benchmark: the Claude Doc
 "GETITALL · WhatsApp and Telegram support architecture" (9 Dec 2026).
 
 ## What exists now
@@ -20,53 +20,45 @@ Decision DEC-41, work item MW-23, threats T35 and T36. Architecture and benchmar
 | Seller replies from the partner workspace | Not built; partner questions go to the Partners queue |
 | Instagram, web chat, a BSP (Gupshup, Interakt) | Not built; the adapter contract allows them |
 
-## Owner setup
+## Owner setup (0.30.0: all in the console)
 
-Everything stays off until the keys are on the server **and** a second person switches the channel on in Settings.
+Open **Support channels** in the console menu (needs `support:channels:manage`: Owner and Platform administrator).
+Keys typed there are stored encrypted with `GETITALL_SECRET_KEY` and shown only as their last four characters.
+Keys in `platform.env` (section 5 of SERVER_SETUP) still work as a fallback for a messenger with no connection here.
 
-### Telegram (about 10 minutes)
+### Telegram (about 5 minutes)
 
-1. In Telegram, open **@BotFather**, send `/newbot`, choose a name and a username ending in `bot`. Copy the token.
-2. Optional: `/setdescription`, `/setuserpic`, `/setcommands` with `start - Main menu`.
-3. On the server: `openssl rand -hex 32` makes the webhook secret.
-4. Add to `/etc/getitall-platform/platform.env`:
-   ```
-   TELEGRAM_BOT_TOKEN=<token from BotFather>
-   TELEGRAM_WEBHOOK_SECRET=<the hex secret>
-   TELEGRAM_BOT_USERNAME=<username without @>
-   ```
-5. `sudo systemctl restart getitall-api getitall-worker`
-6. Point Telegram at the server (reads the values from the file, so nothing is typed on the command line):
-   ```bash
-   sudo bash -c 'set -a; . /etc/getitall-platform/platform.env; curl -sS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
-     --data-urlencode "url=https://<console domain>/api/v1/conversations/webhooks/telegram" \
-     --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
-     --data-urlencode "allowed_updates=[\"message\",\"callback_query\"]" --data-urlencode "drop_pending_updates=true"'
-   ```
-   Expect `{"ok":true,...}`. Check with `getWebhookInfo` the same way.
-7. Console, **Settings → Customer support → `support.telegram_enabled`** on; a second person approves.
+1. In Telegram, message **@BotFather**, send `/newbot`, choose a name and a username ending in `bot`, copy the token.
+2. Console → **Support channels** → Telegram: paste the **Bot token**, press **Connect Telegram** (the token is
+   checked with Telegram and the bot's username filled in; a webhook secret is made for you).
+3. Press **Connect webhook** (open the console on its `https://` address first), then **Test connection**.
+4. Press **Switch on**.
 
-### WhatsApp (Meta Cloud API, days because of verification)
+### WhatsApp (Meta Cloud API; Meta's verification can take days)
 
-1. **Meta Business Manager** (business.facebook.com): complete Business Verification with the company documents.
+1. **Meta Business Manager** (business.facebook.com): complete Business Verification.
 2. **developers.facebook.com → Create app → Business**, add the **WhatsApp** product, link the business.
-3. **WhatsApp → API Setup**: add the support phone number (it must not be in use on the WhatsApp app), verify it by
-   SMS or call, set the display name (Meta reviews it). Copy the **Phone number ID**.
-4. **Business settings → Users → System users**: add an admin system user, assign the app and the WhatsApp account
-   with full control, **Generate token** with `whatsapp_business_messaging` and `whatsapp_business_management`, no
-   expiry. This is `WHATSAPP_ACCESS_TOKEN`.
-5. **App settings → Basic → App secret**: this is `WHATSAPP_APP_SECRET`.
-6. Choose a verify token: `openssl rand -hex 24` (`WHATSAPP_VERIFY_TOKEN`).
-7. Add the four keys to `platform.env` and restart (as for Telegram).
-8. **WhatsApp → Configuration → Webhook**: callback URL
-   `https://<console domain>/api/v1/conversations/webhooks/whatsapp`, the verify token from step 6, **Verify and
-   save**, then subscribe to the **messages** field.
-9. **WhatsApp Manager → Payment settings**: add a payment method (replies inside the 24-hour service window are
-   free; templates are charged).
-10. **Message templates**: create a utility template with no variables, for example `support_followup`
-    ("We have an update on your support request. Reply to this message to continue."). After approval set
-    `support.whatsapp_followup_template` to its name and `support.whatsapp_template_language` to its language.
-11. Console: `support.whatsapp_enabled` on; a second person approves.
+3. **WhatsApp → API Setup**: add the support number (not in use on the WhatsApp app), verify it, set the display
+   name. Note the **Phone number ID** and the **WhatsApp Business Account ID**.
+4. **Business settings → Users → System users**: add an admin system user, assign the app and the WhatsApp account,
+   **Generate token** with `whatsapp_business_messaging` and `whatsapp_business_management`, never expiring.
+5. **App settings → Basic**: note the **App ID** and the **App secret**.
+6. Console → **Support channels** → WhatsApp: paste the access token, app secret, phone number ID, app ID and business
+   account ID; press **Connect WhatsApp** (checked with Meta). A verify token is made for you and shown.
+7. Press **Connect webhook**: the console registers its own address with your Meta app (field `messages`) and
+   subscribes your business account to the app. Without the app ID, paste the shown webhook address and verify
+   token into **WhatsApp → Configuration → Webhook** yourself and subscribe to **messages**.
+8. **WhatsApp Manager → Payment settings**: add a payment method.
+9. **Message templates**: create a utility template with no variables (for example `support_followup`); after
+   approval set **Settings → Customer support → WhatsApp follow-up template** to its name.
+10. Press **Switch on**.
+
+### Approvals when you are the only administrator
+
+Risky settings and role grants still create an approval request. While nobody else holds the permissions to decide
+it, the person who asked sees **Approve** and **Reject** on the request in **Approvals** with a required reason; the
+decision is recorded as made alone (`approvals.request.decided_alone`). As soon as a second administrator exists,
+requests go back to needing them. The same holds for verifying a partner's file.
 
 ### Support team
 
@@ -77,7 +69,7 @@ people whose role covers the whole country.
 ### AI answers (optional)
 
 Add `AI_PROVIDER=anthropic` and `ANTHROPIC_API_KEY=...` to `platform.env`, restart, then switch on
-`support.ai_enabled` (second person). `support.ai_model` and `support.ai_max_turns` limit cost. Without it the bot
+`support.ai_enabled` in Settings (a second person, or you alone while you are the only administrator). `support.ai_model` and `support.ai_max_turns` limit cost. Without it the bot
 uses the menu and hands over when it does not understand.
 
 ## Checks after switching on

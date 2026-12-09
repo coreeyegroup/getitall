@@ -337,15 +337,20 @@ export class ApprovalsController {
 
   @Post(':id/approve') @HttpCode(200)
   approve(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    return this.approvals.decide(actor, meta, id, 'approve', new Input(body).string('reason', { max: 500 }));
+    const input = new Input(body);
+    const reason = input.string('reason', { max: 500 });
+    const alone = input.boolean('alone') ?? false;
+    input.done();
+    return this.approvals.decide(actor, meta, id, 'approve', reason, alone);
   }
 
   @Post(':id/reject') @HttpCode(200)
   reject(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const input = new Input(body);
     const reason = input.required('reason', { max: 500 });
+    const alone = input.boolean('alone') ?? false;
     input.done();
-    return this.approvals.decide(actor, meta, id, 'reject', reason);
+    return this.approvals.decide(actor, meta, id, 'reject', reason, alone);
   }
 
   @Post(':id/cancel') @HttpCode(200)

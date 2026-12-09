@@ -55,7 +55,8 @@ import { FulfilmentController } from './fulfilment/fulfilment.controller';
 import { FulfilmentService } from './fulfilment/fulfilment.service';
 import { InvoicingService } from './invoicing/invoicing.service';
 import { JobsService } from './core/jobs.service';
-import { ConversationsController } from './conversations/conversations.controller';
+import { ConversationsController, SupportChannelsController } from './conversations/conversations.controller';
+import { ChannelConfigService } from './conversations/channel-config.service';
 import { ConversationsService } from './conversations/conversations.service';
 import {
   ApprovalsController, AuditController, AuthController, GeographyController, IdentityController, SearchController, SettingsController,
@@ -68,12 +69,12 @@ export class AppModule implements OnApplicationShutdown {
   static forRoot(env: RuntimeEnv, release: ReleaseInfo): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController, AccountsController, PricingController, PartnersController, AcademyController, AssortmentsController, ImportsController, InventoryController, CartController, OrdersController, PaymentsController, FulfilmentController, ConversationsController],
+      controllers: [HealthController, AuthController, GeographyController, IdentityController, ApprovalsController, SettingsController, AuditController, SearchController, CatalogueController, AccountsController, PricingController, PartnersController, AcademyController, AssortmentsController, ImportsController, InventoryController, CartController, OrdersController, PaymentsController, FulfilmentController, ConversationsController, SupportChannelsController],
       providers: [
         DbService, AccessService, AuditService, ApprovalsService, GeographyService, SettingsService, IdentityService,
         MessagingService, AuthService, SearchService, CatalogueService, AccountsService, PricingService, PartnersService, AcademyService, AssortmentsService, ImportsService,
         InventoryService, CartService, ShopService, PaymentsService, OrdersService, InvoicingService, FulfilmentService,
-        JobsService, ConversationsService,
+        JobsService, ChannelConfigService, ConversationsService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: ProblemFilter },
         { provide: RUNTIME_ENV, useValue: env },

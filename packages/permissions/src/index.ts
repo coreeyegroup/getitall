@@ -61,6 +61,7 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('support:conversations:read', 'See customer and partner conversations (WhatsApp, Telegram) and their messages for places in scope', true, true),
   define('support:conversations:reply', 'Reply to conversations and write internal notes for places in scope', false, true),
   define('support:conversations:manage', 'Assign, hand back to the bot and resolve conversations for places in scope', false, true),
+  define('support:channels:manage', 'Add, change, switch on or off and delete the WhatsApp and Telegram connections, including their keys', false, false),
   define('inventory:manage', 'Create stock locations, receive, adjust and write off stock in scope (large write-offs need approval)', false, true),
 ];
 

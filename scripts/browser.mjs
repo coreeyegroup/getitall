@@ -166,6 +166,14 @@ try {
   await owner.getByText('You made this request').waitFor();
   check(await owner.getByRole('button', { name: 'Approve', exact: true }).count() === 0, 'the maker must not see Approve');
 
+  // Support channels (0.30.0): both messengers listed, not connected, with their key forms.
+  await owner.getByRole('navigation').getByRole('link', { name: 'Support channels' }).click();
+  await owner.getByRole('heading', { name: 'WhatsApp', exact: true }).waitFor();
+  await owner.getByRole('heading', { name: 'Telegram', exact: true }).waitFor();
+  await owner.getByLabel('Bot token').waitFor();
+  await owner.getByLabel('Phone number ID').waitFor();
+  await shot(owner, 'support-channels');
+
   // Settings: a plain change applies now; a risky one waits for approval.
   await owner.getByRole('navigation').getByRole('link', { name: 'Settings' }).click();
   const row = (label) => owner.getByRole('row').filter({ has: owner.getByText(label, { exact: true }) });

@@ -397,7 +397,7 @@ export class PartnersService implements OnModuleInit {
   }
 
   /** Verifies or rejects one part of a partner's file, by someone other than the person who entered it. */
-  async decide(actor: Actor, meta: RequestMeta, part: Part, partId: string, input: { decision: 'verified' | 'rejected'; reason: string }) {
+  async decide(actor: Actor, meta: RequestMeta, part: Part, partId: string, input: { decision: 'verified' | 'rejected'; reason: string; alone?: boolean }) {
     return this.db.tx(async (client) => {
       const table = { business: 'partners.partners', tax_id: 'partners.tax_ids', bank_account: 'partners.bank_accounts', document: 'partners.documents', category: 'partners.categories' }[part];
       const row = (await client.query(`select * from ${table} where id = $1 for update`, [partId])).rows[0];
@@ -406,7 +406,10 @@ export class PartnersService implements OnModuleInit {
       const partner = await this.load(client, partnerId);
       await this.authorise(client, actor, partner, 'partners:verify', null);
       const enteredBy = part === 'category' ? row.requested_by : row.entered_by;
-      if (enteredBy === actor.personId) throw forbidden('You entered this; someone else must verify it.', 'maker_cannot_check');
+      const decidedAlone = enteredBy === actor.personId;
+      if (decidedAlone && (!input.alone || await this.access.anotherHolder(actor.personId, ['partners:verify'], { path: partner.homePath }, client))) {
+        throw forbidden('You entered this; someone else must verify it.', 'maker_cannot_check');
+      }
       const pending = part === 'category' ? row.status === 'requested' : row.check_status === 'pending';
       if (!pending || row.removed_at || (part === 'bank_account' && !row.current)) throw conflict('This is not waiting for a decision.');
       let detail: Record<string, unknown> = {};
@@ -436,7 +439,7 @@ export class PartnersService implements OnModuleInit {
       if (part === 'business') await client.query(`update partners.partners set version = version + 1, updated_at = now() where id = $1`, [partnerId]);
       await client.query(`insert into partners.verifications (id, partner_id, part, part_id, decision, reason, decided_by) values ($1, $2, $3, $4, $5, $6, $7)`,
         [uuidv7(), partnerId, part, partId, input.decision, input.reason, actor.personId]);
-      await this.audit.write(client, actor, meta, { action: `partners.${part}.${input.decision}`, subjectType: 'partners.partner', subjectId: partnerId, scopeNodeId: partner.homeNodeId, detail: { ...detail, reason: input.reason } });
+      await this.audit.write(client, actor, meta, { action: `partners.${part}.${input.decision}`, subjectType: 'partners.partner', subjectId: partnerId, scopeNodeId: partner.homeNodeId, detail: { ...detail, reason: input.reason, decidedAlone } });
       return { part, id: partId, decision: input.decision };
     });
   }

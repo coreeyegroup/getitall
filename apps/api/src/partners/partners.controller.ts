@@ -107,7 +107,7 @@ export class PartnersController {
   decide(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('part') part: string, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     if (!(PARTS as readonly string[]).includes(part)) throw badRequest(`The part must be one of ${PARTS.join(', ')}.`);
     const input = new Input(body);
-    const decision = { decision: input.oneOf('decision', ['verified', 'rejected'] as const, true) as 'verified' | 'rejected', reason: input.required('reason', { max: 1000 }) };
+    const decision = { decision: input.oneOf('decision', ['verified', 'rejected'] as const, true) as 'verified' | 'rejected', reason: input.required('reason', { max: 1000 }), alone: input.boolean('alone') ?? false };
     input.done();
     if (decision.reason.trim().length < 3) throw badRequest('Say what was checked, or why it was rejected.', [{ field: 'reason', message: 'is too short' }]);
     return this.partners.decide(actor, meta, part as Part, id, decision);
