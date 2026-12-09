@@ -10,6 +10,7 @@
  */
 'use client';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api, holds, query } from '../../lib/api';
 import { DetailsForm, PARTNER_TYPES, PartnerFile, typeLabel, type PartnerSummary } from '../../lib/partners';
@@ -24,7 +25,8 @@ function Partners() {
   const { me } = useConsole();
   const can = { manage: holds(me, 'partners:manage'), verify: holds(me, 'partners:verify'), approve: holds(me, 'partners:approve') };
   const [selectedId, select] = useQueryParam('id');
-  const [filter, setFilter] = useState({ status: '', type: '', q: '' });
+  const params = useSearchParams();
+  const [filter, setFilter] = useState({ status: params.get('status') ?? '', type: '', q: '' });
   const [creating, setCreating] = useState(false);
   const list = useLoad(() => api.get<{ data: PartnerSummary[] }>(`/partners${query({ status: filter.status || null, type: filter.type || null, q: filter.q.trim() || null })}`).then((r) => r.data), [filter.status, filter.type, filter.q]);
   return (

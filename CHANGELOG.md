@@ -4,6 +4,40 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.31.0] · 2026-12-09 · Agent: Claude
+- **Console redesign and flow fixes after a page-by-page audit** (DEC-43, MW-25). Every console screen was opened in
+  Chromium as the owner, on desktop (1360 px) and phone (390 px), and compared with Shopify admin, Amazon Seller Central
+  and Flipkart Seller Hub. No capability was removed; every screen, filter, action and permission check is unchanged.
+  - **Navigation in task groups** instead of one list of 29 links: Home; Sell (orders, shop, quotes, support inbox,
+    support channels); Catalogue; Pricing; Customers; Partners and stock; Platform (approvals, people, roles, places,
+    settings, audit, academy). Groups with nothing the person may open are hidden. The active link is the longest match,
+    so Support channels no longer also lights up Support inbox; detail pages (item, checkout, invoice, account) light up
+    their parent. Each page shows its group above the title.
+  - **Top bar** across the page with the brand, global search and an account menu (My account, Log out) instead of
+    loose links. Phone: the menu slides over a dimmed page and closes on navigation; no page is wider than the screen.
+  - **Home answers "what needs me now"**: a to-do list with counts that open the filtered screen (approvals, orders to
+    accept, chats waiting for a person, partner applications, expiring partner documents, listings waiting for review),
+    shortcuts to common tasks, and roles with permissions folded away instead of a wall of permission codes.
+  - **Flow fixes:** Orders opens on every order in the staff member's places (it showed only the owner's own purchases);
+    `?view=` and `?status=` deep links on Orders, `?status=` on Partners and Support inbox, `?review=true` on Products.
+    Invoice opened without a document showed "Loading…" forever; it now points to Orders, with Back to orders next to
+    Print. Checkout with an empty cart showed the error twice and a disabled form; it now offers the shop and orders.
+    Cart lines have a Remove button; the pincode box is a real form (Enter works, digits only, shows the current one).
+    Checkboxes in filter bars no longer stretch to 200 px and float above their label. Settings has jump links to each
+    of its groups. Quiet buttons (Reject, Cancel order, Return items, Print) now look like buttons, not plain text.
+  - **Visual system** (`globals.css`): 14 px type, quieter surfaces with soft shadows, status badges coloured by
+    meaning (green done, amber waiting, blue in progress, red stopped), table headers on a tinted row, selected rows
+    marked, focus rings, a login screen on the brand colour. When no record is chosen, lists take most of the width
+    and the detail side shrinks to a hint.
+- Verified: lint, types, console build, 86 unit tests, smoke, the full browser test (`scripts/browser.mjs`: owner and
+  second admin through places, people, approvals, settings, audit, catalogue, pricing, accounts, partners, import,
+  assortment, academy, stock, shop, checkout, fulfilment, invoice and returns; updated for the new link names and the
+  account menu), every console route opened on desktop and phone with no console errors and no links to missing
+  pages, both release checks.
+- Not verified: Safari and Firefox (Chromium only); the 0.16 storefront on getitall.in is a separate code base and
+  was not changed. Open: several actions still ask through the browser's own prompt boxes (order notes, return
+  reasons); replacing them with in-page dialogs is the next step.
+
 ## [0.30.0] · 2026-12-09 · Agent: Claude
 - **Connect WhatsApp and Telegram from the console; a sole administrator can decide their own requests** (DEC-42,
   MW-24; migration 012; threat T37; `docs/rebuild/SUPPORT.md`).

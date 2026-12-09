@@ -10,7 +10,7 @@
  */
 'use client';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { api, holds, query } from '../../lib/api';
 import { labelled, type Category, type ItemSummary } from '../../lib/catalogue';
@@ -27,7 +27,8 @@ function Items() {
   const [categoryId, setCategoryId] = useQueryParam('categoryId');
   const [kind, setKind] = useState('');
   const [status, setStatus] = useState('');
-  const [review, setReview] = useState(false);
+  const params = useSearchParams();
+  const [review, setReview] = useState(params.get('review') === 'true');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
   const categories = useLoad(() => api.get<{ data: Category[] }>('/catalogue/categories').then((r) => labelled(r.data)), []);

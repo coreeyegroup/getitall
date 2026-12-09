@@ -14,6 +14,7 @@
  */
 'use client';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api, holds, query } from '../../lib/api';
 import { money } from '../../lib/pricing';
@@ -47,8 +48,10 @@ function Orders() {
   const staff = holds(me, 'orders:read');
   const partners = useLoad(() => api.get<{ data: Array<{ id: string; legalName: string; tradeName: string | null }> }>('/partners/mine').then((r) => r.data).catch(() => []), []);
   const [selectedId, select] = useQueryParam('id');
-  const [view, setView] = useState<string>('mine');
-  const [status, setStatus] = useState('');
+  const params = useSearchParams();
+  // Staff land on every order in their places (the work queue); buyers and partners on their own.
+  const [view, setView] = useState<string>(params.get('view') ?? (staff ? 'staff' : 'mine'));
+  const [status, setStatus] = useState(params.get('status') ?? '');
   const [q, setQ] = useState('');
   const list = useLoad(() => (view === 'mine'
     ? api.get<{ data: OrderRow[] }>('/orders/mine').then((r) => r.data)

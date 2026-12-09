@@ -10,7 +10,7 @@
 import type { ReactNode } from 'react';
 import { api } from './api';
 import { money } from './pricing';
-import { Empty, ErrorNote, Field, useAction } from './ui';
+import { Empty, ErrorNote, useAction } from './ui';
 
 export interface CartLine { id: string; variantId: string; packId: string | null; quantity: number; units: number; itemName: string; variantName: string; packName: string | null; sellerName: string | null; unitGrossPaise: number | null; totalGrossPaise: number | null; problems: string[] }
 export interface Cart {
@@ -25,7 +25,7 @@ export function CartPanel({ cart, error, account, onCart, footer }: { cart: Cart
     <div className="card">
       <h2>Cart{cart?.organisationName ? ` for ${cart.organisationName}` : ''}</h2>
       <ErrorNote error={error ?? action.error} />
-      {!cart ? <p className="muted">Loading…</p> : cart.lines.length === 0 ? <Empty>The cart is empty.</Empty> : (
+      {!cart ? <p className="muted">Loading…</p> : cart.lines.length === 0 ? <Empty>Your cart is empty. Find a product and add it.</Empty> : (
         <>
           {cart.sellers.map((s) => (
             <div key={s.sellerId ?? 'getitall'}>
@@ -33,8 +33,8 @@ export function CartPanel({ cart, error, account, onCart, footer }: { cart: Cart
               <table><tbody>{s.lines.map((l) => (
                 <tr key={l.id}>
                   <td>{l.itemName}<div className="muted">{l.variantName}{l.packName ? ` · ${l.packName}` : ''}</div></td>
-                  <td><Field label="Qty"><input type="number" min={0} value={l.quantity} onChange={(e) => void setQty(l, Number(e.target.value))} style={{ width: 64 }} /></Field></td>
-                  <td>{money(l.totalGrossPaise)}</td>
+                  <td style={{ width: 90 }}><input type="number" aria-label={`Quantity of ${l.itemName}`} min={0} value={l.quantity} onChange={(e) => void setQty(l, Number(e.target.value))} style={{ width: 72 }} /></td>
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{money(l.totalGrossPaise)}<div><button className="link" disabled={action.busy} onClick={() => void setQty(l, 0)}>Remove</button></div></td>
                 </tr>
               ))}</tbody></table>
               <p className="muted">Order from {s.sellerName}: {money(s.totalGrossPaise)} (GST {money(s.gstPaise)})</p>
@@ -46,7 +46,7 @@ export function CartPanel({ cart, error, account, onCart, footer }: { cart: Cart
           <p><b>Total {money(cart.totalGrossPaise)}</b> <span className="muted">including GST {money(cart.gstPaise)}{cart.sellers.length > 1 ? ` · ${cart.sellers.length} orders, one per seller` : ''}</span></p>
         </>
       )}
-      {cart?.problems.length ? <ul className="error">{cart.problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}
+      {cart?.problems.length && cart.lines.length ? <ul className="error">{cart.problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}
       {footer}
     </div>
   );

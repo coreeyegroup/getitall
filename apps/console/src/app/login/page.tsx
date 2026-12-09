@@ -97,9 +97,9 @@ export default function LoginPage() {
   const digits = (value: string) => value.replace(/\D/g, '');
 
   return (
-    <main className="centre">
+    <main className="centre login-page">
       <div className="card login">
-        <div className="brand">GETITALL</div>
+        <div className="brand"><span className="mark">GI</span>GETITALL <span className="muted" style={{ fontWeight: 400, letterSpacing: 0 }}>console</span></div>
         <h1>Console login</h1>
         {step === 'checking' ? <p className="muted">Checking your session…</p> : null}
 

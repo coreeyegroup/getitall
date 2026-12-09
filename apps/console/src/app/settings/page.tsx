@@ -50,13 +50,18 @@ function Settings() {
           <Field label="Show values at" hint="Values set higher up apply below unless a place sets its own"><PlacePicker value={scope} onChange={setScope} levels={['country', 'state', 'city', 'area', 'centre']} /></Field>
           <Field label="Find a setting"><input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="name, key or group" /></Field>
         </div>
+        {groups.length > 1 ? (
+          <div className="chips" aria-label="Setting groups">
+            {groups.map(([group, rows]) => <a key={group} className="chip" href={`#group-${slug(group)}`}>{group} · {rows.length}</a>)}
+          </div>
+        ) : null}
       </div>
       {notice ? <p className="notice">{notice}</p> : null}
       <ErrorNote error={settings.error} />
       {settings.loading && !settings.data ? <p className="muted">Loading…</p> : null}
       {settings.data && groups.length === 0 ? <Empty>No setting matches.</Empty> : null}
       {groups.map(([group, rows]) => (
-        <div className="card" key={group}>
+        <div className="card" key={group} id={`group-${slug(group)}`} style={{ scrollMarginTop: 72 }}>
           <h2>{group}</h2>
           <div className="table-wrap"><table>
             <thead><tr><th>Setting</th><th>Value</th><th>From</th><th /></tr></thead>
@@ -146,3 +151,5 @@ function History({ setting, scope }: { setting: Setting; scope: string | null })
     </div>
   );
 }
+
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-');

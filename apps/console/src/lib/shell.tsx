@@ -32,37 +32,69 @@ export function useConsole(): ConsoleState {
   return state;
 }
 
-const NAV: Array<{ href: string; label: string; permission?: string; partnerOnly?: boolean; partnerToo?: boolean }> = [
-  { href: '/', label: 'Home' },
-  { href: '/shop/', label: 'Shop' },
-  { href: '/orders/', label: 'Orders' },
-  { href: '/places/', label: 'Places', permission: 'geography:read' },
-  { href: '/people/', label: 'People and access', permission: 'identity:people:read' },
-  { href: '/roles/', label: 'Departments and roles', permission: 'identity:roles:read' },
-  { href: '/catalogue/', label: 'Catalogue categories', permission: 'catalogue:read' },
-  { href: '/items/', label: 'Products and services', permission: 'catalogue:read' },
-  { href: '/availability/', label: 'Availability by place', permission: 'catalogue:read' },
-  { href: '/brands/', label: 'Brands and skills', permission: 'catalogue:read' },
-  { href: '/assortments/', label: 'Assortments', permission: 'catalogue:read' },
-  { href: '/amc-templates/', label: 'AMC templates', permission: 'catalogue:read' },
-  { href: '/imports/', label: 'Bulk import', permission: 'catalogue:import' },
-  { href: '/pricing/', label: 'Price lists', permission: 'pricing:read' },
-  { href: '/price-check/', label: 'Why this price?', permission: 'pricing:read' },
-  { href: '/quotes/', label: 'Quotes', permission: 'pricing:read' },
-  { href: '/accounts/', label: 'Business and institution accounts', permission: 'accounts:read' },
-  { href: '/groups/', label: 'Buyer groups', permission: 'accounts:read' },
-  { href: '/stock/', label: 'Stock', permission: 'inventory:read', partnerToo: true },
-  { href: '/partners/', label: 'Partners', permission: 'partners:read' },
-  { href: '/partner-documents/', label: 'Expiring partner documents', permission: 'partners:read' },
-  { href: '/partner-agreements/', label: 'Partner agreements', permission: 'partners:read' },
-  { href: '/my-partner/', label: 'My partner business', partnerOnly: true },
-  { href: '/support/', label: 'Support inbox', permission: 'support:conversations:read' },
-  { href: '/support/channels/', label: 'Support channels', permission: 'support:channels:manage' },
-  { href: '/academy/', label: 'Academy' },
-  { href: '/settings/', label: 'Settings', permission: 'settings:read' },
-  { href: '/approvals/', label: 'Approvals', permission: 'approvals:read' },
-  { href: '/audit/', label: 'Audit log', permission: 'audit:read' },
+interface NavItem { href: string; label: string; permission?: string; partnerOnly?: boolean; partnerToo?: boolean }
+
+/**
+ * Navigation in task groups (the way Shopify admin, Seller Central and Seller Hub group theirs), so a person finds a
+ * screen by what they are doing instead of scanning one long list. A group with nothing the person may open is hidden.
+ */
+export const NAV: Array<{ title: string; items: NavItem[] }> = [
+  { title: '', items: [{ href: '/', label: 'Home' }] },
+  { title: 'Sell', items: [
+    { href: '/orders/', label: 'Orders' },
+    { href: '/shop/', label: 'Shop' },
+    { href: '/quotes/', label: 'Quotes', permission: 'pricing:read' },
+    { href: '/support/', label: 'Support inbox', permission: 'support:conversations:read' },
+    { href: '/support/channels/', label: 'Support channels', permission: 'support:channels:manage' },
+  ] },
+  { title: 'Catalogue', items: [
+    { href: '/items/', label: 'Products and services', permission: 'catalogue:read' },
+    { href: '/catalogue/', label: 'Categories', permission: 'catalogue:read' },
+    { href: '/brands/', label: 'Brands and skills', permission: 'catalogue:read' },
+    { href: '/availability/', label: 'Availability by place', permission: 'catalogue:read' },
+    { href: '/assortments/', label: 'Assortments', permission: 'catalogue:read' },
+    { href: '/amc-templates/', label: 'AMC templates', permission: 'catalogue:read' },
+    { href: '/imports/', label: 'Bulk import', permission: 'catalogue:import' },
+  ] },
+  { title: 'Pricing', items: [
+    { href: '/pricing/', label: 'Price lists', permission: 'pricing:read' },
+    { href: '/price-check/', label: 'Why this price?', permission: 'pricing:read' },
+  ] },
+  { title: 'Customers', items: [
+    { href: '/accounts/', label: 'Business accounts', permission: 'accounts:read' },
+    { href: '/groups/', label: 'Buyer groups', permission: 'accounts:read' },
+  ] },
+  { title: 'Partners and stock', items: [
+    { href: '/partners/', label: 'Partners', permission: 'partners:read' },
+    { href: '/partner-documents/', label: 'Expiring documents', permission: 'partners:read' },
+    { href: '/partner-agreements/', label: 'Agreements', permission: 'partners:read' },
+    { href: '/stock/', label: 'Stock', permission: 'inventory:read', partnerToo: true },
+    { href: '/my-partner/', label: 'My partner business', partnerOnly: true },
+  ] },
+  { title: 'Platform', items: [
+    { href: '/approvals/', label: 'Approvals', permission: 'approvals:read' },
+    { href: '/people/', label: 'People and access', permission: 'identity:people:read' },
+    { href: '/roles/', label: 'Departments and roles', permission: 'identity:roles:read' },
+    { href: '/places/', label: 'Places', permission: 'geography:read' },
+    { href: '/settings/', label: 'Settings', permission: 'settings:read' },
+    { href: '/audit/', label: 'Audit log', permission: 'audit:read' },
+    { href: '/academy/', label: 'Academy' },
+  ] },
 ];
+
+/** The navigation entry a path belongs to: the longest matching link, so /support/channels/ does not light up /support/. */
+export function activeHref(pathname: string, hrefs: string[]): string | null {
+  const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
+  let best: string | null = null;
+  for (const href of hrefs) {
+    const hit = href === '/' ? path === '/' : path.startsWith(href);
+    if (hit && (!best || href.length > best.length)) best = href;
+  }
+  return best;
+}
+
+/** Pages reached from another page (not listed in the navigation) light up their parent. */
+const PARENT: Record<string, string> = { '/item/': '/items/', '/checkout/': '/shop/', '/invoice/': '/orders/', '/account/': '/' };
 
 export function Shell({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   const router = useRouter();
@@ -72,6 +104,7 @@ export function Shell({ title, actions, children }: { title: string; actions?: R
   const [places, setPlaces] = useState<Place[]>([]);
   const [pendingApprovals, setPending] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { setMenuOpen(false); }, [pathname]);
 
   useEffect(() => {
     const toLogin = () => router.replace('/login/');
@@ -113,38 +146,76 @@ export function Shell({ title, actions, children }: { title: string; actions?: R
   if (error) return <main className="centre"><ErrorNote error={error} /></main>;
   if (!state) return <main className="centre"><p className="muted">Loading…</p></main>;
 
-  const visible = NAV.filter((item) => (item.partnerOnly ? !me?.staff : !item.permission || holds(me, item.permission) || (!!item.partnerToo && !me?.staff)));
+  const may = (item: NavItem) => (item.partnerOnly ? !me?.staff : !item.permission || holds(me, item.permission) || (!!item.partnerToo && !me?.staff));
+  const sections = NAV.map((section) => ({ ...section, items: section.items.filter(may) })).filter((section) => section.items.length > 0);
+  const flat = sections.flatMap((section) => section.items);
+  const current = activeHref(PARENT[pathname.endsWith('/') ? pathname : `${pathname}/`] ?? pathname, flat.map((item) => item.href));
+  const group = sections.find((section) => section.items.some((item) => item.href === current))?.title;
+  const initials = state.me.person.name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]!.toUpperCase()).join('');
   return (
     <ConsoleContext.Provider value={state}>
       <div className="frame">
-        <aside className={menuOpen ? 'nav open' : 'nav'}>
-          <div className="brand">GETITALL <span>console</span></div>
+        <header className="top">
+          <button type="button" className="icon menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu" aria-expanded={menuOpen}>☰</button>
+          <Link href="/" className="brand"><span className="mark">GI</span>GETITALL <small>console</small></Link>
+          <Search />
+          <UserMenu name={state.me.person.name} initials={initials} onLogout={logout} />
+        </header>
+        <aside className={menuOpen ? 'nav open' : 'nav'} aria-label="Console sections">
           <nav>
-            {visible.map((item) => (
-              <Link key={item.href} href={item.href} className={pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href)) ? 'active' : ''} onClick={() => setMenuOpen(false)}>
-                {item.label}
-                {item.href === '/approvals/' && pendingApprovals > 0 ? <span className="count">{pendingApprovals}</span> : null}
-              </Link>
+            {sections.map((section) => (
+              <div className="section" key={section.title || 'home'}>
+                {section.title ? <div className="section-title">{section.title}</div> : null}
+                {section.items.map((item) => (
+                  <Link key={item.href} href={item.href} className={item.href === current ? 'active' : ''} aria-current={item.href === current ? 'page' : undefined} onClick={() => setMenuOpen(false)}>
+                    {item.label}
+                    {item.href === '/approvals/' && pendingApprovals > 0 ? <span className="count" aria-label={`${pendingApprovals} waiting`}>{pendingApprovals}</span> : null}
+                  </Link>
+                ))}
+              </div>
             ))}
           </nav>
         </aside>
+        <div className={menuOpen ? 'scrim open' : 'scrim'} onClick={() => setMenuOpen(false)} aria-hidden="true" />
         <div className="body">
-          <header className="top">
-            <button type="button" className="ghost menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">☰</button>
-            <Search />
-            <div className="who">
-              <span>{state.me.person.name}</span>
-              <Link href="/account/">Change password</Link>
-              <button type="button" className="ghost" onClick={logout}>Log out</button>
-            </div>
-          </header>
           <main className="content">
-            <div className="page-head"><h1>{title}</h1>{actions ? <div className="actions">{actions}</div> : null}</div>
+            <div className="page-head">
+              <div>{group ? <div className="eyebrow">{group}</div> : null}<h1>{title}</h1></div>
+              {actions ? <div className="actions">{actions}</div> : null}
+            </div>
             <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
           </main>
         </div>
       </div>
     </ConsoleContext.Provider>
+  );
+}
+
+/** Who is signed in, with the account screen and log out, behind one button (as in every leading admin console). */
+function UserMenu({ name, initials, onLogout }: { name: string; initials: string; onLogout: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape); };
+  }, [open]);
+  return (
+    <div className="who" ref={box}>
+      <button type="button" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label={`Account menu for ${name}`}>
+        <span className="avatar" aria-hidden="true">{initials || '?'}</span><span className="name">{name}</span>
+      </button>
+      {open ? (
+        <div className="menu-pop" role="menu">
+          <div className="head"><b>{name}</b></div>
+          <Link href="/account/" role="menuitem" onClick={() => setOpen(false)}>My account</Link>
+          <button type="button" role="menuitem" onClick={onLogout}>Log out</button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
