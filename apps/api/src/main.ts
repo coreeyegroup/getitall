@@ -67,6 +67,9 @@ export async function createApp(env: RuntimeEnv, release: ReleaseInfo, options: 
   // Gateway webhooks are verified against the exact bytes received: this route is read raw, never parsed as JSON.
   const webhookParser = express.raw({ type: () => true, limit: '1mb' });
   app.use('/api/v1/payments/webhooks', (request: Request, response: Response, next: NextFunction) => webhookParser(request, response, next));
+  // Messenger webhooks (WhatsApp, Telegram) likewise: the signature is checked on the raw bytes (WhatsApp sends up to 3 MB).
+  const messengerParser = express.raw({ type: () => true, limit: '3mb' });
+  app.use('/api/v1/conversations/webhooks', (request: Request, response: Response, next: NextFunction) => (request.method === 'POST' ? messengerParser(request, response, next) : next()));
   const consoleDir = options.consoleDir === undefined ? join(releaseRoot(), 'apps', 'console', 'out') : options.consoleDir;
   if (consoleDir && existsSync(join(consoleDir, 'index.html'))) serveConsole(app, consoleDir);
   app.setGlobalPrefix('api/v1', { exclude: [{ path: 'health', method: RequestMethod.GET }] });

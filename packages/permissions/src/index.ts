@@ -58,6 +58,9 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   define('orders:manage', 'Act on orders for places in scope: cancel, accept, reject, pack, dispatch, track, and decide and receive returns', false, true),
   define('payments:read', 'See payments, gateway events, refunds and the money ledger for places in scope', true, true),
   define('payments:refund', 'Approve refunds above the limit, refund a payment that arrived too late, and record bank-transfer refunds, in scope', false, true),
+  define('support:conversations:read', 'See customer and partner conversations (WhatsApp, Telegram) and their messages for places in scope', true, true),
+  define('support:conversations:reply', 'Reply to conversations and write internal notes for places in scope', false, true),
+  define('support:conversations:manage', 'Assign, hand back to the bot and resolve conversations for places in scope', false, true),
   define('inventory:manage', 'Create stock locations, receive, adjust and write off stock in scope (large write-offs need approval)', false, true),
 ];
 

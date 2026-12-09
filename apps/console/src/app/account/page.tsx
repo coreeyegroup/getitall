@@ -1,10 +1,12 @@
 /**
- * My account: my user ID, changing my password, and my authenticator.
+ * My account: my user ID, changing my password, my authenticator, and my WhatsApp or Telegram support chats.
  *
  * Why it exists: people must be able to change their own password at any time (their other sessions end), and to
  *   choose a second factor for themselves when it is optional (0.22.0).
  * Purpose: show the user ID; change the password with the current one (/auth/password/change); set up an
- *   authenticator (/auth/mfa/enrol, /auth/mfa/verify) or remove it with a current code (/auth/mfa/remove).
+ *   authenticator (/auth/mfa/enrol, /auth/mfa/verify) or remove it with a current code (/auth/mfa/remove); make a
+ *   one-time code that proves a WhatsApp or Telegram chat is mine (/conversations/link-code, 0.29.0), list the chats
+ *   connected to me and disconnect one (/conversations/my-chats).
  * Must never: show or keep a password after saving.
  * Dependencies: qrcode, ../../lib/*. Consumers: every signed-in person.
  */
@@ -44,6 +46,7 @@ function Account() {
         </form>
       ) : <p className="muted">You have no user ID yet. Ask an administrator to set one.</p>}
       <Authenticator />
+      <SupportChats />
     </div>
   );
 }
@@ -100,5 +103,37 @@ function Authenticator() {
         </>
       )}
     </section>
+  );
+}
+
+type Chat = { id: string; channel: 'whatsapp' | 'telegram'; displayName: string | null; trust: string; linkedAt: string | null; verifiedAt: string | null };
+type LinkCode = { code: string; expiresInMinutes: number; telegramLink: string | null; whatsappText: string };
+
+function SupportChats() {
+  const [chats, setChats] = useState<Chat[] | null>(null);
+  const [code, setCode] = useState<LinkCode | null>(null);
+  const { busy, error, run } = useAction();
+  const load = () => { void api.get<{ data: Chat[] }>('/conversations/my-chats').then((r) => setChats(r.data), () => setChats([])); };
+  useEffect(load, []);
+  return (
+    <>
+      <h2 style={{ marginTop: 18 }}>WhatsApp and Telegram support</h2>
+      <p className="muted">Connect a chat to see full order details there. Make a code here and send it to our support chat within its time limit. It works once.</p>
+      <ErrorNote error={error} />
+      {code ? (
+        <div className="notice">
+          <p>Your code is <b className="mono">{code.code}</b>. It expires in {code.expiresInMinutes} minutes.</p>
+          <p>On WhatsApp, send <b className="mono">{code.whatsappText}</b> to our support number.</p>
+          {code.telegramLink ? <p>On Telegram, <a href={code.telegramLink} target="_blank" rel="noreferrer">open our bot</a> and press Start.</p> : null}
+        </div>
+      ) : null}
+      <button className="secondary" disabled={busy} onClick={() => void run(() => api.post<LinkCode>('/conversations/link-code', {}), setCode)}>Make a connection code</button>
+      {chats?.length ? (
+        <ul>{chats.map((c) => (
+          <li key={c.id}>{c.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram'} · {c.displayName ?? 'chat'} · {c.trust === 'verified' ? 'connected with a code' : 'matched by phone number'}{' '}
+            <button className="secondary" disabled={busy} onClick={() => void run(() => api.post(`/conversations/my-chats/${c.id}/unlink`, {}), load)}>Disconnect</button></li>
+        ))}</ul>
+      ) : null}
+    </>
   );
 }
