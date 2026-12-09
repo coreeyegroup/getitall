@@ -33,6 +33,12 @@ export interface RuntimeEnv {
   /** Payment gateways (Phase 3): each is usable only when all its keys are set. Never logged. */
   readonly razorpay?: { readonly keyId: string; readonly keySecret: string; readonly webhookSecret: string };
   readonly cashfree?: { readonly appId: string; readonly secretKey: string; readonly environment: 'sandbox' | 'production' };
+  /** WhatsApp Cloud API (Meta direct, 0.29.0): usable only when all four values are set. Never logged. */
+  readonly whatsapp?: { readonly accessToken: string; readonly phoneNumberId: string; readonly appSecret: string; readonly verifyToken: string; readonly graphVersion: string };
+  /** Telegram Bot API (0.29.0): the BotFather token and the secret Telegram sends back on every webhook. Never logged. */
+  readonly telegram?: { readonly botToken: string; readonly webhookSecret: string; readonly botUsername?: string };
+  /** AI agent for customer support (0.29.0): off unless a provider and its key are set; the console switch decides use. */
+  readonly ai?: { readonly provider: 'anthropic'; readonly apiKey: string };
 }
 
 export interface ReleaseInfo {
@@ -110,10 +116,36 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): RuntimeEnv {
     else cashfree = Object.freeze({ appId: source.CASHFREE_APP_ID, secretKey: source.CASHFREE_SECRET_KEY, environment: cfEnv });
   }
 
+  let whatsapp: RuntimeEnv['whatsapp'];
+  const wa = [source.WHATSAPP_ACCESS_TOKEN, source.WHATSAPP_PHONE_NUMBER_ID, source.WHATSAPP_APP_SECRET, source.WHATSAPP_VERIFY_TOKEN];
+  if (wa.some(Boolean)) {
+    const graphVersion = source.WHATSAPP_GRAPH_VERSION || 'v26.0';
+    if (!wa.every(Boolean)) problems.push('WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN must be set together');
+    else if (!/^\d{5,20}$/.test(wa[1]!)) problems.push('WHATSAPP_PHONE_NUMBER_ID must be the numeric phone number ID from Meta (not the phone number)');
+    else if (wa[3]!.length < 16) problems.push('WHATSAPP_VERIFY_TOKEN must be at least 16 characters');
+    else if (!/^v\d{2}\.\d$/.test(graphVersion)) problems.push('WHATSAPP_GRAPH_VERSION must look like v26.0');
+    else whatsapp = Object.freeze({ accessToken: wa[0]!, phoneNumberId: wa[1]!, appSecret: wa[2]!, verifyToken: wa[3]!, graphVersion });
+  }
+  let telegram: RuntimeEnv['telegram'];
+  if (source.TELEGRAM_BOT_TOKEN || source.TELEGRAM_WEBHOOK_SECRET) {
+    const username = source.TELEGRAM_BOT_USERNAME || undefined;
+    if (!source.TELEGRAM_BOT_TOKEN || !source.TELEGRAM_WEBHOOK_SECRET) problems.push('TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET must be set together');
+    else if (!/^\d{5,15}:[A-Za-z0-9_-]{30,}$/.test(source.TELEGRAM_BOT_TOKEN)) problems.push('TELEGRAM_BOT_TOKEN must look like 123456789:AA… (from @BotFather)');
+    else if (!/^[A-Za-z0-9_-]{32,256}$/.test(source.TELEGRAM_WEBHOOK_SECRET)) problems.push('TELEGRAM_WEBHOOK_SECRET must be 32 to 256 letters, digits, _ or - (openssl rand -hex 32)');
+    else if (username && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username)) problems.push('TELEGRAM_BOT_USERNAME must be the bot username without @');
+    else telegram = Object.freeze({ botToken: source.TELEGRAM_BOT_TOKEN, webhookSecret: source.TELEGRAM_WEBHOOK_SECRET, botUsername: username });
+  }
+  let ai: RuntimeEnv['ai'];
+  if (source.AI_PROVIDER && source.AI_PROVIDER !== 'off') {
+    if (source.AI_PROVIDER !== 'anthropic') problems.push('AI_PROVIDER must be off or anthropic');
+    else if (!source.ANTHROPIC_API_KEY) problems.push('ANTHROPIC_API_KEY is required when AI_PROVIDER=anthropic');
+    else ai = Object.freeze({ provider: 'anthropic', apiKey: source.ANTHROPIC_API_KEY });
+  }
+
   if (problems.length) throw new EnvError(problems);
   return Object.freeze({
     environment, host, port, databaseUrl, databaseRequired, logLevel, workerIntervalMs, secretKey,
-    messagingProvider, messagingWebhookUrl, messagingWebhookSecret, razorpay, cashfree,
+    messagingProvider, messagingWebhookUrl, messagingWebhookSecret, razorpay, cashfree, whatsapp, telegram, ai,
   });
 }
 

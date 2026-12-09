@@ -4,6 +4,37 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.29.0] · 2026-12-09 · Agent: Claude
+- **WhatsApp and Telegram customer support with automatic answers** (DEC-41, MW-23; `docs/rebuild/SUPPORT.md`;
+  migration 011, schemas `conversations` and `jobs`; threats T35 and T36).
+  - Channel adapters: WhatsApp Cloud API (Meta direct, Graph `v26.0`, signed with `X-Hub-Signature-256`, buttons,
+    lists, templates, receipts, senders known only by their business-scoped user ID) and the Telegram Bot API
+    (secret-token header, private chats, inline buttons, "share my number", `/start link-…`). Webhooks
+    `/api/v1/conversations/webhooks/{whatsapp,telegram}` check the raw body, store each event once and answer at
+    once; a durable PostgreSQL job queue (`jobs.queue`, retry with backoff) does the work.
+  - Bot: menu (track an order, returns and refunds, talk to a person, connect my account), order numbers typed
+    directly, STOP and START (append-only consent log), a reply budget per contact per hour.
+  - Trust: unlinked (no order data); linked by the sender's own phone number (masked facts); verified by a one-time
+    code from **My account** (full facts; hashed, 10 minutes, used once, 5 wrong codes lock linking for an hour).
+    A forwarded contact card never links.
+  - Handoff: on request, after `support.handoff_after_failed` misunderstandings, or on a grievance; queues Customers,
+    Partners and Grievances scoped to the place; desk hours and first-response clock; grievance 48-hour clock.
+    Console **Support inbox**: take, reply, private notes, hand back to the bot, resolve, unassign; WhatsApp's
+    24-hour window enforced (only the follow-up template after it).
+  - Optional Claude answers (`AI_PROVIDER=anthropic` and setting `support.ai_enabled`, both off by default): tools
+    limited to the linked customer's orders and returns, personal data masked, refusal or failure hands over.
+  - Roles Support agent, Support lead, Grievance officer; permissions `support:conversations:read|reply|manage`;
+    settings group "Customer support" (channels off until keys are set and a second person switches them on);
+    transcripts redacted after `support.transcript_retention_days` (365).
+- Verified: `support.spec.ts` (bad signatures refused, handshake, channels off, menu and duplicate events, forwarded
+  contact refused, own orders only, link code and lockout, BSUID-only sender, out-of-order receipts, partner routing,
+  STOP and START, handoff and place-scoped inbox, 24-hour window and template, grievance, AI through a test agent,
+  unlinking, retention, job retry), `conversations/responder.spec.ts`, every earlier test, lint, types, console build,
+  both release checks.
+- Not verified: live Meta, Telegram and Anthropic calls (no keys here); the console inbox in the browser test.
+- Next: WhatsApp order notifications (shipped, delivered) with approved utility templates; seller replies from the
+  partner workspace; move the job queue to the worker if load needs it.
+
 ## [0.28.0] · 2026-12-08 · Agent: Claude
 - **Phase 3 complete: fulfilment, GST invoices, returns, refunds and credit notes** (DEC-40, MW-22;
   `docs/rebuild/PHASE3.md`; migration 010, schemas `fulfilment` and `invoicing`, table `payments.refunds`).

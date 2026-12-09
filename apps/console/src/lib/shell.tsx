@@ -56,6 +56,7 @@ const NAV: Array<{ href: string; label: string; permission?: string; partnerOnly
   { href: '/partner-documents/', label: 'Expiring partner documents', permission: 'partners:read' },
   { href: '/partner-agreements/', label: 'Partner agreements', permission: 'partners:read' },
   { href: '/my-partner/', label: 'My partner business', partnerOnly: true },
+  { href: '/support/', label: 'Support inbox', permission: 'support:conversations:read' },
   { href: '/academy/', label: 'Academy' },
   { href: '/settings/', label: 'Settings', permission: 'settings:read' },
   { href: '/approvals/', label: 'Approvals', permission: 'approvals:read' },

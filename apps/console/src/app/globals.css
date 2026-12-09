@@ -116,3 +116,9 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
   aside.nav, header.top, .no-print { display: none !important; }
   body, .card { background: #fff; box-shadow: none; border: none; }
 }
+.transcript { display: flex; flex-direction: column; gap: 8px; max-height: 480px; overflow-y: auto; margin-bottom: 12px; }
+.transcript .msg { padding: 8px 10px; border-radius: var(--radius); border: 1px solid #e3e3e3; max-width: 85%; white-space: pre-wrap; }
+.transcript .msg.in { align-self: flex-start; background: #f6f6f6; }
+.transcript .msg.out { align-self: flex-end; background: #eef5ff; }
+.transcript .msg.note { align-self: stretch; background: #fff8e1; max-width: none; }
+.transcript .msg .error { margin: 4px 0 0; padding: 4px 8px; }
