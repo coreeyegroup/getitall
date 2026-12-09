@@ -34,6 +34,7 @@ export default function SupportPage() {
 }
 
 function Inbox() {
+  const { me } = useConsole();
   const [queue, setQueue] = useState('');
   const [status, setStatus] = useState('open');
   const [mine, setMine] = useState(false);
@@ -47,7 +48,8 @@ function Inbox() {
     <>
       {channels.data ? (
         <p className="muted">
-          {(['whatsapp', 'telegram'] as const).map((c) => `${CHANNEL[c]}: ${!channels.data![c].connected ? 'not set up on the server' : channels.data![c].enabled ? 'on' : 'set up, switched off in Settings'}`).join(' · ')}
+          {(['whatsapp', 'telegram'] as const).map((c) => `${CHANNEL[c]}: ${!channels.data![c].connected ? 'not connected' : channels.data![c].enabled ? 'on' : 'connected, switched off'}`).join(' · ')}
+          {holds(me, 'support:channels:manage') ? <> · <a href="/support/channels/">Manage channels</a></> : null}
         </p>
       ) : null}
       <div className="split">

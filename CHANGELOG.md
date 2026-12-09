@@ -4,6 +4,32 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.30.0] · 2026-12-09 · Agent: Claude
+- **Connect WhatsApp and Telegram from the console; a sole administrator can decide their own requests** (DEC-42,
+  MW-24; migration 012; threat T37; `docs/rebuild/SUPPORT.md`).
+  - New console page **Support channels** (`support:channels:manage`, Owner and Platform administrator): add, edit,
+    switch on or off, test and delete the WhatsApp and Telegram connections. Keys are checked with Telegram or Meta
+    before saving, stored encrypted (AES-256-GCM with `GETITALL_SECRET_KEY`) in `conversations.channel_settings`, and
+    shown only as their last four characters; leaving a key empty keeps the saved one. Telegram's webhook secret and
+    WhatsApp's verify token are made for you.
+  - **Connect webhook** button: Telegram `setWebhook` with the secret; WhatsApp registers the console's own https
+    address with the Meta app (with the App ID) and subscribes the business account (with its ID). The webhook address
+    and verify token are shown for setting it up by hand instead.
+  - platform.env keys still work as a fallback; the 0.29.0 settings `support.telegram_enabled` and
+    `support.whatsapp_enabled` now apply only to such server-file connections never switched on the page.
+  - Approvals: when no other active person holds the permissions to decide a request, its maker sees Approve and
+    Reject with a required reason; the request is stored as `decided_alone` and audited as
+    `approvals.request.decided_alone`. The second-person rule returns by itself once another administrator exists.
+    The same for verifying a partner's file. API: `alone: true` on `/approvals/:id/approve|reject` and
+    `/partners/parts/:part/:id/decide`.
+- Verified: `support-channels.spec.ts` (add with a refused and a good token, encryption at rest, masked view, version
+  conflicts, https-only webhook connect with the stored secret, switched-on bot answering, keep-secret edit, WhatsApp
+  required fields, refused token, verify-token handshake, Meta app and business subscriptions, delete; sole
+  administrator: refused while a second admin exists, explicit request and reason required, audited, rule restored,
+  partner verification), every earlier test, lint, types, console build, smoke, both release checks.
+- Not verified: live Telegram and Meta calls (no keys here); the new page in a browser.
+- Next: several numbers or bots per messenger if needed; seller replies; WhatsApp order notifications.
+
 ## [0.29.0] · 2026-12-09 · Agent: Claude
 - **WhatsApp and Telegram customer support with automatic answers** (DEC-41, MW-23; `docs/rebuild/SUPPORT.md`;
   migration 011, schemas `conversations` and `jobs`; threats T35 and T36).

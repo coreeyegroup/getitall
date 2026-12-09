@@ -5,7 +5,8 @@
  *   the checker must see exactly what will change before approving.
  * Purpose: list requests by status; show one request with its full payload; approve (optional reason), reject
  *   (reason required), or cancel your own pending request.
- * Must never: let the maker decide their own request (the API refuses; the screen does not offer it).
+ * Must never: offer the maker a decision on their own request unless the API says nobody else can decide it
+ *   (sole administrator: approve or reject with a required reason, audited as decided alone).
  * Dependencies: ../../lib/*. Consumers: checkers, makers, auditors.
  */
 'use client';
@@ -63,8 +64,8 @@ function Detail({ id, onDecided }: { id: string; onDecided: () => void }) {
   if (!a) return <div className="card"><p className="muted">Loading…</p></div>;
   const mine = a.makerId === me.person.id;
   const done = () => { setReason(''); request.reload(); onDecided(); reloadApprovals(); };
-  const decide = (verb: 'approve' | 'reject' | 'cancel') =>
-    void run(() => api.post(`/approvals/${a.id}/${verb}`, verb === 'cancel' ? {} : reason.trim() ? { reason: reason.trim() } : {}), done);
+  const decide = (verb: 'approve' | 'reject' | 'cancel', alone = false) =>
+    void run(() => api.post(`/approvals/${a.id}/${verb}`, verb === 'cancel' ? {} : { ...(reason.trim() ? { reason: reason.trim() } : {}), ...(alone ? { alone: true } : {}) }), done);
   return (
     <div className="card">
       <h2>{KINDS[a.kind] ?? a.kind}</h2>
@@ -80,7 +81,18 @@ function Detail({ id, onDecided }: { id: string; onDecided: () => void }) {
       <h3>Exactly what changes</h3>
       <pre>{JSON.stringify(a.payload, null, 2)}</pre>
       {a.status === 'pending' ? (
-        mine ? (
+        mine && a.canDecideAlone ? (
+          <>
+            <p className="notice">Nobody else can approve this yet, so you can decide it yourself. Give a reason: it is kept in the audit log as a decision made alone. Once a second administrator exists, they will decide requests like this instead.</p>
+            <Field label="Reason" hint="Required"><input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} /></Field>
+            <ErrorNote error={error} />
+            <div className="actions">
+              <button disabled={busy || reason.trim().length < 3} onClick={() => decide('approve', true)}>Approve</button>
+              <button className="danger" disabled={busy || reason.trim().length < 3} onClick={() => decide('reject', true)}>Reject</button>
+              <button className="secondary" disabled={busy} onClick={() => decide('cancel')}>Cancel my request</button>
+            </div>
+          </>
+        ) : mine ? (
           <>
             <p className="notice">You made this request, so someone else must decide it.</p>
             <ErrorNote error={error} />

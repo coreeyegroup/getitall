@@ -5,18 +5,21 @@
  *   console; customers connect their chats to their account from the website.
  * Purpose: the WhatsApp verification handshake (GET) and the webhooks of both messengers (POST, raw body: main.ts
  *   reads this route as bytes so the signature is checked on exactly what arrived); the inbox (list, read, reply, note,
- *   take, assign, hand back to the bot, resolve); channel status; link codes and connected chats for the caller.
+ *   take, assign, hand back to the bot, resolve); channel status; link codes and connected chats for the caller; and
+ *   (/api/v1/support-channels, 0.30.0) the console page that adds, changes, tests, connects and deletes connections.
  * Must never: parse and re-serialise a webhook body before its signature is checked, or decide permissions (the
  *   service does).
  * Dependencies: conversations.service, core (actor, errors, validate). Consumers: app.module.
  */
-import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentActor, Meta, Public, type Actor, type RequestMeta } from '../core/actor';
 import { badRequest, forbidden } from '../core/errors';
 import { Input } from '../core/validate';
 import { AccessService } from '../core/access.service';
 import { ConversationsService } from './conversations.service';
+import { ChannelConfigService } from './channel-config.service';
+import type { Channel } from './channels';
 
 @Controller('conversations')
 export class ConversationsController {
@@ -109,4 +112,51 @@ export class ConversationsController {
     input.done();
     return this.conversations.resolve(actor, meta, id, note);
   }
+}
+
+const channelOf = (value: string): Channel => {
+  if (value !== 'whatsapp' && value !== 'telegram') throw badRequest('The channel must be whatsapp or telegram.');
+  return value;
+};
+
+@Controller('support-channels')
+export class SupportChannelsController {
+  constructor(private readonly channels: ChannelConfigService) {}
+
+  @Get()
+  view(@CurrentActor() actor: Actor) { return this.channels.view(actor); }
+
+  @Put(':channel')
+  save(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('channel') channel: string, @Body() body: unknown) {
+    const input = new Input(body);
+    const version = input.integer('version', { required: true, min: 0 }) as number;
+    const fields: Record<string, string | undefined> = {};
+    for (const name of ['botToken', 'accessToken', 'appSecret', 'phoneNumberId', 'wabaId', 'appId', 'graphVersion']) fields[name] = input.string(name, { max: 600 });
+    input.done();
+    return this.channels.save(actor, meta, channelOf(channel), fields, version);
+  }
+
+  @Post(':channel/switch') @HttpCode(200)
+  setEnabled(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('channel') channel: string, @Body() body: unknown) {
+    const input = new Input(body);
+    const enabled = input.boolean('enabled');
+    const version = input.integer('version', { required: true, min: 0 }) as number;
+    input.done();
+    if (enabled === undefined) throw badRequest('Say whether to switch it on or off.', [{ field: 'enabled', message: 'is required' }]);
+    return this.channels.setEnabled(actor, meta, channelOf(channel), enabled, version);
+  }
+
+  @Post(':channel/test') @HttpCode(200)
+  test(@CurrentActor() actor: Actor, @Param('channel') channel: string) { return this.channels.test(actor, channelOf(channel)); }
+
+  @Post(':channel/connect-webhook') @HttpCode(200)
+  connect(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('channel') channel: string, @Body() body: unknown) {
+    const input = new Input(body);
+    const baseUrl = input.required('baseUrl', { max: 200 });
+    input.done();
+    return this.channels.connectWebhook(actor, meta, channelOf(channel), baseUrl);
+  }
+
+  @Delete(':channel') @HttpCode(200)
+  remove(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta, @Param('channel') channel: string) { return this.channels.remove(actor, meta, channelOf(channel)); }
 }

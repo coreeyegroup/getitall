@@ -36,7 +36,8 @@ import { JobsService } from '../core/jobs.service';
 import { maskPhone } from '../core/validate';
 import { AuditService } from '../audit/audit.service';
 import { SettingsService } from '../settings/settings.service';
-import { channelsFrom, type Channel, type ChannelAdapter, type InboundItem, type Outbound, type TelegramAdapter, type WhatsAppAdapter } from './channels';
+import { type Channel, type ChannelAdapter, type InboundItem, type Outbound } from './channels';
+import { ChannelConfigService } from './channel-config.service';
 import {
   deskOpen, handoffNote, linkHelp, menu, nextOpening, NOT_UNDERSTOOD, orderDetail, orderList, readMessage, returnsList, rupees, statusWords, STOPPED,
   type Intent, type OrderFact, type ReturnFact, type Trust,
@@ -62,7 +63,6 @@ const LIST = `v.id, v.number, v.channel, v.audience, v.queue, v.status, v.assign
 @Injectable()
 export class ConversationsService implements OnModuleInit {
   private readonly logger = new Logger('conversations');
-  private readonly adapters: { whatsapp: WhatsAppAdapter; telegram: TelegramAdapter };
   private readonly agent: SupportAgent | null;
 
   constructor(
@@ -72,8 +72,8 @@ export class ConversationsService implements OnModuleInit {
     private readonly settings: SettingsService,
     private readonly jobs: JobsService,
     @Inject(RUNTIME_ENV) private readonly env: RuntimeEnv,
+    private readonly channels: ChannelConfigService,
   ) {
-    this.adapters = channelsFrom(env);
     this.agent = env.ai ? new AnthropicSupportAgent(env.ai.apiKey) : null;
   }
 
@@ -82,31 +82,32 @@ export class ConversationsService implements OnModuleInit {
     this.jobs.everyMs('support.retention', 60 * 60_000, () => this.applyRetention().then(() => undefined));
   }
 
-  adapter(channel: string): ChannelAdapter {
+  async adapter(channel: string): Promise<ChannelAdapter> {
     if (channel !== 'whatsapp' && channel !== 'telegram') throw notFound('Channel');
-    const adapter = this.adapters[channel];
+    const adapter = (await this.channels.current())[channel].adapter;
     if (!adapter.configured) throw notFound('Channel');
     return adapter;
   }
 
-  whatsappChallenge(mode?: string, token?: string, challenge?: string): string {
-    const answer = this.adapters.whatsapp.challenge(mode, token, challenge);
+  async whatsappChallenge(mode?: string, token?: string, challenge?: string): Promise<string> {
+    const answer = (await this.channels.current()).whatsapp.adapter.challenge(mode, token, challenge);
     if (answer === null) throw forbidden('The verify token does not match.');
     return answer;
   }
 
   /** Which messengers this server has keys for, and whether they are switched on (console and health). */
   async status() {
+    const live = await this.channels.current();
     return {
-      whatsapp: { connected: this.adapters.whatsapp.configured, enabled: await this.settings.value<boolean>('support.whatsapp_enabled') },
-      telegram: { connected: this.adapters.telegram.configured, enabled: await this.settings.value<boolean>('support.telegram_enabled'), botUsername: this.adapters.telegram.botUsername },
+      whatsapp: { connected: live.whatsapp.adapter.configured, enabled: live.whatsapp.enabled },
+      telegram: { connected: live.telegram.adapter.configured, enabled: live.telegram.enabled, botUsername: live.telegram.adapter.botUsername },
       ai: { connected: !!this.agent || !!testSupportAgent(), enabled: await this.settings.value<boolean>('support.ai_enabled') },
     };
   }
 
   // ── webhooks ────────────────────────────────────────────────────────────────────────────────────────────────────
   async ingest(channel: string, rawBody: string, headers: Record<string, string | undefined>, meta: RequestMeta) {
-    const adapter = this.adapter(channel);
+    const adapter = await this.adapter(channel);
     if (!adapter.verify(rawBody, headers)) {
       this.logger.warn(`rejected a ${channel} webhook with a bad signature (request ${meta.requestId ?? '?'})`);
       throw forbidden('The webhook signature does not match.', 'bad_signature');
@@ -167,7 +168,7 @@ export class ConversationsService implements OnModuleInit {
                 version = version + 1, updated_at = now() where id = $1`, [conv.id]);
       return { contact: found.contact, conversation: conv, intent, firstMessage: found.created };
     });
-    if (item.callbackId && channel === 'telegram') void this.adapters.telegram.acknowledge(item.callbackId);
+    if (item.callbackId && channel === 'telegram') void this.channels.current().then((live) => live.telegram.adapter.acknowledge(item.callbackId!));
     const replies = await this.decide(channel, contact, conversation, intent, item, firstMessage);
     await this.deliver(conversation.id, contact, replies, 'bot', null);
     return `${intent.kind}: ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}`;
@@ -230,7 +231,7 @@ export class ConversationsService implements OnModuleInit {
   }
 
   private async channelOn(channel: Channel): Promise<boolean> {
-    return this.adapters[channel].configured && (await this.settings.value<boolean>(`support.${channel}_enabled`));
+    return (await this.channels.current())[channel].enabled;
   }
 
   // ── what the bot says ───────────────────────────────────────────────────────────────────────────────────────────
@@ -415,7 +416,7 @@ export class ConversationsService implements OnModuleInit {
       await client.query(`insert into conversations.link_codes (id, person_id, code_hash, expires_at) values ($1, $2, $3, now() + interval '10 minutes')`, [uuidv7(), actor.personId, this.codeHash(code)]);
       await this.audit.write(client, actor, meta, { action: 'support.link_code.created', subjectType: 'identity.person', subjectId: actor.personId });
     });
-    const username = this.adapters.telegram.botUsername;
+    const username = (await this.channels.current()).telegram.adapter.botUsername;
     return { code, expiresInMinutes: 10, telegramLink: username ? `https://t.me/${username}?start=link-${code}` : null, whatsappText: `LINK ${code}` };
   }
 
@@ -471,7 +472,7 @@ export class ConversationsService implements OnModuleInit {
         [id, conversationId, author, authorId, message.template ? 'template' : message.choices?.length ? 'choice' : 'text', body.slice(0, 4096), message.template?.name ?? (message.ai ? 'ai' : null)],
       );
       try {
-        const sent = await this.adapters[contact.channel].send({ externalId: contact.externalId, phone: contact.phone }, message);
+        const sent = await (await this.channels.current())[contact.channel as Channel].adapter.send({ externalId: contact.externalId, phone: contact.phone }, message);
         await this.db.pool.query(`update conversations.messages set status = 'sent', provider_message_id = $2, updated_at = now() where id = $1`, [id, sent.providerMessageId]);
         results.push({ id, status: 'sent', error: null });
       } catch (error) {

@@ -50,6 +50,24 @@ export class AccessService {
     return allows(actor.assignments, permission, target);
   }
 
+  /**
+   * Whether any active person other than `personId` holds every one of `permissions` over the target. Used by the
+   * second-person rule: when nobody else could decide (a sole administrator), the maker may decide alone, with a
+   * reason, and that decision is audited as such; once a second eligible person exists, this returns true again.
+   */
+  async anotherHolder(personId: string, permissions: string[], target: Target, db: Db = this.db.pool): Promise<boolean> {
+    const { rows } = await db.query<{ id: string }>(
+      `select distinct a.person_id as id from identity.role_assignments a join identity.persons p on p.id = a.person_id and p.status = 'active'
+        where a.person_id <> $1 and a.status = 'active' and a.valid_from <= now() and (a.valid_to is null or a.valid_to > now())`,
+      [personId],
+    );
+    for (const row of rows) {
+      const assignments = await this.assignmentsOf(row.id, db);
+      if (permissions.every((permission) => allows(assignments, permission, target))) return true;
+    }
+    return false;
+  }
+
   /** Holds the permission somewhere (any place), for platform-wide reference data such as the catalogue and price lists. */
   holdsAnywhere(actor: Actor, permission: string): boolean {
     return scopesFor(actor.assignments, permission).length > 0;
