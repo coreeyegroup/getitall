@@ -224,7 +224,7 @@ try {
   await owner.getByRole('heading', { name: 'Second Admin', exact: true }).waitFor();
 
   // Catalogue: a category, a product drafted and published, switched on for the platform, then explained for an area.
-  await owner.getByRole('navigation').getByRole('link', { name: 'Catalogue categories' }).click();
+  await owner.getByRole('navigation').getByRole('link', { name: 'Categories' }).click();
   await owner.getByRole('button', { name: 'Add category' }).click();
   dialog = owner.locator('dialog[open]');
   await dialog.getByLabel('Name', { exact: true }).fill('Home appliances');
@@ -301,7 +301,7 @@ try {
   await shot(owner, 'pricing-why');
 
   // Accounts: a business account with a GSTIN site, sent for verification by a second person.
-  await owner.getByRole('navigation').getByRole('link', { name: 'Business and institution accounts' }).click();
+  await owner.getByRole('navigation').getByRole('link', { name: 'Business accounts' }).click();
   await owner.getByRole('button', { name: 'New account' }).click();
   dialog = owner.locator('dialog[open]');
   await dialog.getByLabel('Legal name').fill('Sri Lakshmi Stores');
@@ -453,7 +453,8 @@ try {
   check(await lead.getByRole('button', { name: 'India' }).count() === 0, 'places above the scope are not offered');
   await shot(lead, 'city-manager-places');
 
-  await owner.getByRole('button', { name: 'Log out' }).click();
+  await owner.getByRole('button', { name: /Account menu/ }).click();
+  await owner.getByRole('menuitem', { name: 'Log out' }).click();
   await owner.waitForURL('**/console/login/');
   await owner.goto(`${base}/console/settings/`);
   await owner.waitForURL('**/console/login/');

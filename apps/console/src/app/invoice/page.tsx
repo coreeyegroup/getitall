@@ -11,7 +11,8 @@
 import { api } from '../../lib/api';
 import { money } from '../../lib/pricing';
 import { Shell } from '../../lib/shell';
-import { ErrorNote, useLoad, useQueryParam, when } from '../../lib/ui';
+import Link from 'next/link';
+import { Empty, ErrorNote, useLoad, useQueryParam, when } from '../../lib/ui';
 
 interface Document {
   id: string; kind: 'invoice' | 'credit_note'; number: string; financialYear: string; orderNumber: string; invoiceNumber: string | null; sellerName: string; sellerGstin: string | null;
@@ -28,11 +29,13 @@ function Invoice() {
   const [id] = useQueryParam('id');
   const doc = useLoad(() => (id ? api.get<Document>(`/invoices/${id}`) : Promise.resolve(null)), [id]);
   const d = doc.data;
+  // Opened without a document (a bookmark or the address bar): say where invoices live instead of loading forever.
+  if (!id) return <div className="card"><Empty>Invoices and credit notes open from an order. <Link href="/orders/">Go to orders</Link></Empty></div>;
   if (!d) return <div className="card"><ErrorNote error={doc.error} />{doc.error ? null : <p className="muted">Loading…</p>}</div>;
   const intra = d.supply === 'intra_state';
   return (
     <div className="card">
-      <div className="toolbar"><h2 style={{ margin: 0, flex: 1 }}>{d.kind === 'invoice' ? 'Tax invoice' : 'Credit note'} {d.number}</h2><button className="ghost no-print" onClick={() => window.print()}>Print or save as PDF</button></div>
+      <div className="toolbar"><h2 style={{ margin: 0, flex: 1 }}>{d.kind === 'invoice' ? 'Tax invoice' : 'Credit note'} {d.number}</h2>{d.orderNumber ? <Link className="button secondary no-print" href="/orders/">Back to orders</Link> : null}<button className="no-print" onClick={() => window.print()}>Print or save as PDF</button></div>
       <p>Date {when(d.issuedAt)} · financial year {d.financialYear} · order {d.orderNumber}{d.invoiceNumber ? ` · against invoice ${d.invoiceNumber}` : ''}</p>
       <div className="split">
         <div><h3>Seller</h3><p><b>{d.sellerName}</b><br />{d.sellerAddress ?? ''}<br />GSTIN {d.sellerGstin ?? 'not on file for this state'}{d.sellerStateCode ? ` · state ${d.sellerStateCode}` : ''}</p></div>

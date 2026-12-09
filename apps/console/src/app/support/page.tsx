@@ -11,6 +11,7 @@
  * Dependencies: ../../lib/*. Consumers: support agents, support leads, grievance officers.
  */
 'use client';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { api, holds } from '../../lib/api';
 import { Shell, useConsole } from '../../lib/shell';
@@ -36,7 +37,8 @@ export default function SupportPage() {
 function Inbox() {
   const { me } = useConsole();
   const [queue, setQueue] = useState('');
-  const [status, setStatus] = useState('open');
+  const params = useSearchParams();
+  const [status, setStatus] = useState(params.get('status') ?? 'open');
   const [mine, setMine] = useState(false);
   const [selectedId, select] = useQueryParam('id');
   const list = useLoad(
@@ -55,10 +57,10 @@ function Inbox() {
       <div className="split">
         <div className="card">
           <div className="toolbar">
-            <select value={queue} onChange={(e) => setQueue(e.target.value)}>
+            <select aria-label="Queue" value={queue} onChange={(e) => setQueue(e.target.value)}>
               {Object.entries(QUEUES).map(([k, v]) => <option key={k} value={k}>{v}{k && list.data?.waiting[k] ? ` (${list.data.waiting[k]} waiting)` : ''}</option>)}
             </select>
-            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
               {Object.entries(STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
             <label><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Mine</label>

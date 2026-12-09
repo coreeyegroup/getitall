@@ -49,8 +49,10 @@ function Shop() {
               <option value="">Buying for myself</option>{carts.data.accounts.map((a) => <option key={a.id} value={a.id}>For {a.name}</option>)}
             </select>
           ) : null}
-          <input aria-label="Pincode" placeholder="Pincode" value={pincode} onChange={(e) => setPincode(e.target.value)} pattern="[1-9][0-9]{5}" style={{ width: 110 }} />
-          <button className="ghost" onClick={() => void setPlace()} disabled={!/^[1-9][0-9]{5}$/.test(pincode)}>Deliver here</button>
+          <form className="toolbar" style={{ margin: 0 }} onSubmit={(e) => { e.preventDefault(); if (/^[1-9][0-9]{5}$/.test(pincode)) void setPlace(); }}>
+            <input aria-label="Pincode" placeholder={cart.data?.pincode ? `Pincode (now ${cart.data.pincode})` : 'Delivery pincode'} inputMode="numeric" maxLength={6} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, ''))} style={{ width: 170, minWidth: 0 }} />
+            <button className="secondary" disabled={!/^[1-9][0-9]{5}$/.test(pincode) || action.busy}>Deliver here</button>
+          </form>
           <input type="search" aria-label="Search products" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1 }} />
         </div>
         <ErrorNote error={action.error ?? results.error} />

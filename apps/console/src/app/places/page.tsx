@@ -161,7 +161,7 @@ function AddPlace({ parent, onDone }: { parent: Place; onDone: (created: Place) 
       {level === 'state' ? <Field label="GST state code" hint="2 digits, e.g. 29 for Karnataka"><input value={form.gstStateCode} onChange={set('gstStateCode')} maxLength={2} /></Field> : null}
       {level === 'area' ? <>
         <Field label="Pincodes" hint="6-digit pincodes separated by commas or spaces"><textarea value={form.pincodes} onChange={set('pincodes')} /></Field>
-        <Field label="Map polygon (optional)" hint="GeoJSON Polygon or MultiPolygon, [longitude, latitude] points"><textarea value={form.polygon} onChange={set('polygon')} /></Field>
+        <Field label="Map polygon (optional)" hint="GeoJSON Polygon or MultiPolygon, [longitude, latitude] points"><textarea className="code" value={form.polygon} onChange={set('polygon')} /></Field>
       </> : null}
       {level === 'centre' ? <Field label="Centre type"><select value={form.centreType} onChange={set('centreType')}>{CENTRE_TYPES.map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}</select></Field> : null}
       <Field label="Time zone (optional)" hint="Leave empty to use the settings default (Asia/Kolkata)"><input value={form.timezone} onChange={set('timezone')} placeholder="Asia/Kolkata" /></Field>
@@ -199,7 +199,7 @@ function EditPlace({ place, onDone }: { place: Place; onDone: () => void }) {
       {place.level === 'state' ? <Field label="GST state code"><input value={form.gstStateCode} onChange={set('gstStateCode')} maxLength={2} /></Field> : null}
       {place.level === 'area' ? <>
         <Field label="Pincodes"><textarea value={form.pincodes} onChange={set('pincodes')} /></Field>
-        <Field label="Map polygon" hint="GeoJSON; empty removes it"><textarea value={form.polygon} onChange={set('polygon')} /></Field>
+        <Field label="Map polygon" hint="GeoJSON; empty removes it"><textarea className="code" value={form.polygon} onChange={set('polygon')} /></Field>
       </> : null}
       {place.level === 'centre' ? <Field label="Centre type"><select value={form.centreType} onChange={set('centreType')}>{CENTRE_TYPES.map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}</select></Field> : null}
       <Field label="Time zone"><input value={form.timezone} onChange={set('timezone')} placeholder="Asia/Kolkata" /></Field>

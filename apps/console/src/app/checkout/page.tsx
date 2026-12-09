@@ -17,7 +17,7 @@ import { api, query } from '../../lib/api';
 import { money } from '../../lib/pricing';
 import { Shell, useConsole } from '../../lib/shell';
 import { CartPanel, type Cart } from '../../lib/shop';
-import { Badge, ErrorNote, Field, useAction, useLoad, useQueryParam, when } from '../../lib/ui';
+import { Badge, Empty, ErrorNote, Field, useAction, useLoad, useQueryParam, when } from '../../lib/ui';
 
 interface Checkout {
   id: string; number: string; status: string; paymentMethod: string; totalGrossPaise: number; expiresAt: string | null; nodeName: string; address: string;
@@ -50,6 +50,9 @@ function CheckoutScreen() {
     void action.run(() => api.post<Checkout>('/checkout', { ...form, organisationId: account, idempotencyKey: key, cartVersion: cart.data!.version }), (c) => setCheckoutId(c.id));
   };
   if (checkoutId) return <CheckoutView id={checkoutId} />;
+  if (cart.data && cart.data.lines.length === 0) {
+    return <div className="card"><Empty>Your cart is empty. <Link href={`/shop/${query({ account })}`}>Go to the shop</Link> or <Link href="/orders/">see your orders</Link>.</Empty></div>;
+  }
   return (
     <div className="split">
       <CartPanel cart={cart.data} error={cart.error} account={account} onCart={(c) => cart.setData(c as Cart & { version: number })} />
