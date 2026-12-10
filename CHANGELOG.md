@@ -4,6 +4,29 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.33.0] · 2026-12-10 · Agent: Claude
+- **Console: bigger text, much less empty space** (DEC-45, MW-27). Owner feedback on 0.32.0 (Support channels page):
+  the text was still small and the spacing had grown instead. Benchmarked against Amazon Seller Central's dense forms.
+  - Text: body, inputs, buttons and navigation 16 px (was 15); field labels 15 px bold in full ink (were 13.5 px grey);
+    hints 13.5 px; table headers 13 px bold in sentence case (were 12.5 px capitals); facts 15 px.
+  - Spacing: controls 36 px high (were 38); gaps between fields 10 px (were 16); label to box 4 px (were 6); cards
+    14×16 px padding (were 20) with 12 px between them (were 16); table rows 8 px padding (were 11); navigation rows
+    32 px (were 36); page title area and section headings tighter; line height 1.4.
+  - **Labels beside fields** in plain one-column forms wide enough for it (Support channels, setting changes, most
+    dialogs): label right-aligned in a 190 px column, box to the right, hint under the box, buttons lined up under the
+    boxes, and the facts above (Status, Bot, Webhook) on the same column. This about halves the height of such forms.
+    Forms that put several fields side by side (product editor, price rules) keep labels on top so rows stay even.
+    Decided by container queries, so the same form stacks on a phone or in a narrow panel.
+  - Cards are flat with a thin border (Seller Central style) instead of a soft shadow.
+  - Support channels shows WhatsApp and Telegram one under the other at reading width, so both fit on one screen
+    and every hint fits on one line.
+  - Fixed: the Check button on Places stretched to half the card; phone tables no longer cut long setting
+    descriptions (columns keep a readable width and the table scrolls sideways).
+- Verified: lint, types, console build, the full browser test, every console route and opened record in light and
+  dark at 1360 px and 390 px with no console errors and no links to missing pages, both release checks. API unchanged.
+- Not verified: Safari and Firefox (container queries and `:has()` need Safari 16 / Firefox 121 or later); the live
+  server was not opened (no login from here), the same build was checked locally.
+
 ## [0.32.0] · 2026-12-10 · Agent: Claude
 - **Console: second visual pass and light, dark and system themes** (DEC-44, MW-26). Owner feedback after 0.31.0:
   fonts too small, alignment still off, too much space between lines.

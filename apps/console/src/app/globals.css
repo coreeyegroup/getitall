@@ -5,17 +5,18 @@
  * 0.31.0: grouped navigation and visual system after a page-by-page audit (Shopify admin, Seller Central, Seller Hub).
  * 0.32.0: larger type on a fixed scale, a 4 px spacing grid, one control height so filters and buttons line up,
  *   tighter text spacing, and light, dark and system themes (html[data-theme], set by lib/theme.tsx).
+ * 0.33.0: 16 px text, dense spacing, labels beside fields in one-column forms, flat bordered cards (DEC-45).
  */
 
 /* ---------- Tokens ---------- */
 :root {
-  /* Type scale (15 px base). */
-  --fs-xs: 12.5px; --fs-sm: 13.5px; --fs-md: 15px; --fs-lg: 17px; --fs-xl: 20px; --fs-2xl: 24px; --fs-3xl: 30px;
-  --lh: 1.45; --lh-tight: 1.3;
-  /* Spacing grid (4 px). */
-  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px;
-  --control: 38px; --control-sm: 32px;
-  --radius: 12px; --radius-sm: 8px; --gap: 16px; --nav-w: 252px; --top-h: 58px;
+  /* Type scale (16 px base, 0.33.0): large, readable text with dense spacing, as in Seller Central. */
+  --fs-xs: 13px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 18px; --fs-xl: 20px; --fs-2xl: 22px; --fs-3xl: 28px;
+  --lh: 1.4; --lh-tight: 1.25;
+  /* Spacing grid (4 px), kept tight. */
+  --s1: 4px; --s2: 6px; --s3: 10px; --s4: 12px; --s5: 16px; --s6: 20px; --s8: 24px;
+  --control: 36px; --control-sm: 30px; --label-w: 190px;
+  --radius: 8px; --radius-sm: 6px; --gap: 12px; --nav-w: 240px; --top-h: 54px;
 
   /* Light colours. */
   color-scheme: light;
@@ -27,7 +28,7 @@
   --ok: #17663a; --ok-soft: #e2f4e9; --warn: #8a5300; --warn-soft: #fff0d4; --bad: #b42318; --bad-soft: #fdecea; --bad-line: #f1b5ae;
   --info-soft: #eaf3fd; --info-line: #b7d4f1; --note: #fff7df; --note-line: #f0dca0; --count: #f0b429; --count-ink: #1b1300;
   --focus: #4a90e2; --field: #ffffff; --field-hover: #a9b1ba;
-  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 0 0 1px rgba(16, 24, 40, 0.07);
+  --shadow: 0 0 0 1px #d5d9de, 0 1px 1px rgba(16, 24, 40, 0.04);
   --shadow-pop: 0 12px 32px rgba(16, 24, 40, 0.16), 0 0 0 1px rgba(16, 24, 40, 0.08);
   --backdrop: rgba(10, 20, 30, 0.5);
 }
@@ -75,8 +76,8 @@ a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 h1 { font-size: var(--fs-2xl); line-height: var(--lh-tight); margin: 0; font-weight: 700; letter-spacing: -0.015em; }
 h2 { font-size: var(--fs-lg); line-height: var(--lh-tight); margin: 0 0 var(--s3); font-weight: 650; letter-spacing: -0.005em; }
-h3 { font-size: var(--fs-md); line-height: var(--lh-tight); margin: var(--s5) 0 var(--s2); font-weight: 650; }
-p { margin: 0 0 var(--s2); }
+h3 { font-size: var(--fs-md); line-height: var(--lh-tight); margin: var(--s5) 0 var(--s2); font-weight: 700; }
+p { margin: 0 0 var(--s3); }
 b, strong { font-weight: 650; }
 small { font-size: var(--fs-sm); }
 code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }
@@ -165,21 +166,21 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .segmented button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--shadow); }
 
 .nav { grid-area: nav; align-self: start; background: var(--nav-bg); border-right: 1px solid var(--line); padding: var(--s3) 10px var(--s6); position: sticky; top: var(--top-h); height: calc(100vh - var(--top-h)); overflow-y: auto; }
-.nav .section + .section { margin-top: var(--s2); }
-.nav .section-title { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--subtle); padding: var(--s2) 12px var(--s1); }
-.nav a { color: var(--ink-2); padding: 0 12px; min-height: 36px; border-radius: var(--radius-sm); display: flex; justify-content: space-between; align-items: center; gap: var(--s2); font-size: var(--fs-md); line-height: var(--lh-tight); }
+.nav .section + .section { margin-top: 2px; }
+.nav .section-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--subtle); padding: 10px 12px 2px; }
+.nav a { color: var(--ink-2); padding: 0 12px; min-height: 32px; border-radius: var(--radius-sm); display: flex; justify-content: space-between; align-items: center; gap: var(--s2); font-size: var(--fs-md); line-height: var(--lh-tight); }
 .nav a:hover { background: var(--nav-hover); text-decoration: none; }
 .nav a.active { background: var(--nav-active); color: var(--ink); font-weight: 650; box-shadow: var(--shadow); }
 .count { background: var(--count); color: var(--count-ink); border-radius: 10px; padding: 0 7px; font-size: var(--fs-xs); font-weight: 700; line-height: 1.6; }
 .scrim { display: none; }
 .body { grid-area: body; min-width: 0; }
-.content { padding: var(--s6) var(--s8) 56px; max-width: 1560px; margin: 0 auto; }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s5); flex-wrap: wrap; min-height: 40px; }
-.page-head .eyebrow { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 2px; font-weight: 500; }
+.content { padding: var(--s5) var(--s8) 48px; max-width: 1600px; margin: 0 auto; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); flex-wrap: wrap; min-height: 36px; }
+.page-head .eyebrow { font-size: 13px; color: var(--muted); margin-bottom: 0; font-weight: 500; }
 .actions { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
 
 /* ---------- Surfaces ---------- */
-.card { background: var(--paper); border-radius: var(--radius); padding: var(--s5); margin-bottom: var(--gap); box-shadow: var(--shadow); min-width: 0; }
+.card { background: var(--paper); border-radius: var(--radius); padding: 14px 16px; margin-bottom: var(--gap); box-shadow: var(--shadow); min-width: 0; }
 .card > :last-child { margin-bottom: 0; }
 .card > h2:first-child, .card > h3:first-child { margin-top: 0; }
 .card.inset { background: var(--wash-2); box-shadow: none; border: 1px solid var(--line); padding: var(--s4); }
@@ -194,12 +195,13 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--f
 .stat:hover { text-decoration: none; }
 a.stat:hover { box-shadow: var(--shadow), 0 0 0 1px var(--line-strong); }
 .stat .label { font-size: var(--fs-sm); color: var(--muted); font-weight: 500; }
-.stat b { display: block; font-size: var(--fs-3xl); line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0; }
+.stat b { display: block; font-size: var(--fs-3xl); line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0; }
 .stat b.name { font-size: var(--fs-xl); line-height: 1.5; }
 .stat .hint { font-size: var(--fs-sm); color: var(--muted); }
 .stat.attention b { color: var(--warn); }
 .row { display: flex; gap: var(--s3); align-items: flex-end; flex-wrap: wrap; }
 .row > .field { flex: 1; min-width: 160px; }
+.row > .field:not(:has(> label)) { flex: none; min-width: 0; }
 .row > button, .row > .button { margin-bottom: var(--s4); }
 .card > .row:last-child > button, form > .row:last-child > button, .row.actions > button, .row:not(:has(> .field)) > button { margin-bottom: 0; }
 .toolbar { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; margin-bottom: var(--s4); }
@@ -215,10 +217,10 @@ a.stat:hover { box-shadow: var(--shadow), 0 0 0 1px var(--line-strong); }
 
 /* ---------- Tables ---------- */
 table { width: 100%; border-collapse: collapse; background: var(--paper); font-size: var(--fs-md); }
-th, td { text-align: left; padding: 11px var(--s3); border-bottom: 1px solid var(--line); vertical-align: middle; line-height: var(--lh-tight); }
+th, td { text-align: left; padding: 8px var(--s3); border-bottom: 1px solid var(--line); vertical-align: middle; line-height: var(--lh-tight); }
 td > div, td > .muted { margin-top: 2px; }
 tbody tr:last-child td { border-bottom: 0; }
-th { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 650; background: var(--wash-2); white-space: nowrap; padding-top: var(--s2); padding-bottom: var(--s2); }
+th { font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--ink-2); font-weight: 700; background: var(--wash-2); white-space: nowrap; padding-top: 7px; padding-bottom: 7px; }
 tfoot th { background: var(--wash-2); text-transform: none; letter-spacing: 0; font-size: var(--fs-md); color: var(--ink); border-top: 1px solid var(--line); }
 td .muted, td.muted { font-size: var(--fs-sm); }
 td:first-child > b, td .mono, td code { white-space: nowrap; }
@@ -235,10 +237,18 @@ tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--brand); }
 .table-wrap td input, .table-wrap td select { min-height: var(--control-sm); }
 
 /* ---------- Fields ---------- */
-.field { display: grid; gap: 6px; margin-bottom: var(--s4); min-width: 0; }
-.field > label { display: grid; gap: 6px; }
-.field .label { font-weight: 600; font-size: var(--fs-sm); color: var(--ink-2); line-height: var(--lh-tight); }
-.field .hint { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-tight); }
+.field { display: grid; gap: 3px; margin-bottom: var(--s3); min-width: 0; container: field / inline-size; }
+.field > label { display: grid; gap: 4px; }
+.field .label { font-weight: 600; font-size: 15px; color: var(--ink); line-height: var(--lh-tight); }
+.field .hint { color: var(--muted); font-size: 13.5px; line-height: var(--lh-tight); }
+/* A field with room (a full-width form row) puts its label on the left, as Seller Central does: half the height. */
+@container field (min-width: 560px) {
+  /* Only in plain one-column forms; forms that put fields side by side keep labels on top, so rows stay even. */
+  :where(form, .card, dialog > div, .card.inset):not(:has(.row, .checks:not(.inline))) > .field > label { grid-template-columns: var(--label-w) minmax(0, 1fr); align-items: center; column-gap: var(--s4); }
+  :where(form, .card, dialog > div, .card.inset):not(:has(.row, .checks:not(.inline))) > .field > label > .label { text-align: right; }
+  :where(form, .card, dialog > div, .card.inset):not(:has(.row, .checks:not(.inline))) > .field > label > textarea { align-self: start; }
+  :where(form, .card, dialog > div, .card.inset):not(:has(.row, .checks:not(.inline))) > .field > .hint { margin-left: calc(var(--label-w) + var(--s4)); }
+}
 .checks { display: grid; gap: var(--s2) var(--s4); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-bottom: var(--s3); }
 .checks label, label.checks { display: flex; gap: var(--s2); align-items: center; line-height: var(--lh-tight); }
 .checks.inline { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); }
@@ -269,8 +279,8 @@ dialog > form, dialog > div { padding: var(--s4) var(--s5) var(--s5); }
 .dialog-head h2 { margin: 0; }
 .dialog-head button { background: transparent; color: var(--muted); border-color: transparent; box-shadow: none; font-size: 1.4rem; padding: 0 10px; }
 .dialog-head button:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
-dl.facts { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: var(--s2) var(--s4); margin: 0 0 var(--s4); align-items: baseline; }
-dl.facts dt { color: var(--muted); font-size: var(--fs-sm); }
+dl.facts { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 5px var(--s4); margin: 0 0 var(--s4); align-items: baseline; }
+dl.facts dt { color: var(--muted); font-size: 15px; }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 pre { background: var(--wash-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px; overflow: auto; font-size: var(--fs-sm); max-height: 300px; color: var(--ink); }
 details > summary { cursor: pointer; color: var(--link); font-weight: 550; }
@@ -278,13 +288,13 @@ details[open] > summary { margin-bottom: var(--s2); }
 
 /* ---------- Home ---------- */
 .todo { display: grid; }
-.todo a { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s2); border-bottom: 1px solid var(--line); color: var(--ink); border-radius: 6px; }
+.todo a { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: 9px var(--s2); border-bottom: 1px solid var(--line); color: var(--ink); border-radius: 6px; }
 .todo a:last-child { border-bottom: 0; }
 .todo a:hover { background: var(--hover); text-decoration: none; }
 .todo .n { font-weight: 700; min-width: 32px; text-align: right; font-size: var(--fs-lg); }
 .todo .n.zero { color: var(--subtle); font-weight: 500; font-size: var(--fs-md); }
 .shortcuts { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
-.shortcuts a { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s3) 14px; color: var(--ink); display: grid; gap: 2px; }
+.shortcuts a { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 12px; color: var(--ink); display: grid; gap: 2px; }
 .shortcuts a:hover { border-color: var(--line-strong); background: var(--hover); text-decoration: none; }
 .shortcuts a span { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-tight); }
 
@@ -314,7 +324,7 @@ details[open] > summary { margin-bottom: var(--s2); }
   .content { padding: var(--s5) var(--s6) 48px; }
 }
 @media (max-width: 860px) {
-  :root { --fs-md: 16px; --fs-sm: 14px; --fs-2xl: 22px; }
+  :root { --fs-md: 16px; --fs-sm: 14px; --fs-2xl: 21px; --control: 40px; }
   .frame { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "body"; background: none; }
   .top { gap: 10px; padding: 0 var(--s2); }
   .top .brand { width: auto; font-size: 0; gap: 0; }
@@ -325,8 +335,10 @@ details[open] > summary { margin-bottom: var(--s2); }
   .scrim.open { display: block; position: fixed; inset: var(--top-h) 0 0 0; background: var(--backdrop); z-index: 25; }
   .top .brand small { display: none; }
   .who .name { display: none; }
-  /* Phone: rows stay on one line and the table scrolls sideways, instead of words breaking letter by letter. */
-  .table-wrap th, .table-wrap td { white-space: nowrap; }
+  /* Phone: columns keep a readable width and the table scrolls sideways, instead of words breaking letter by letter. */
+  .table-wrap th { white-space: nowrap; }
+  .table-wrap td { min-width: 96px; }
+  .table-wrap td:has(> b), .table-wrap td:first-child { min-width: 140px; }
   .table-wrap td { padding: 10px var(--s3); }
   .content { padding: var(--s4) var(--s3) 40px; }
   .card { padding: var(--s4); }
@@ -346,3 +358,14 @@ details[open] > summary { margin-bottom: var(--s2); }
   .frame { display: block; background: none; }
   body, .card { background: #fff; box-shadow: none; border: none; color: #000; }
 }
+
+/* Wide cards and dialogs line facts and form buttons up with the label column of their fields (0.33.0). */
+.card, dialog { container: card / inline-size; }
+@container card (min-width: 592px) {
+  dl.facts { grid-template-columns: var(--label-w) minmax(0, 1fr); }
+  dl.facts dt { text-align: right; }
+  form:has(> .field):not(:has(.row, .checks:not(.inline))) > :is(.actions, button, p.muted) { margin-left: calc(var(--label-w) + var(--s4)); }
+}
+/* One column of settings cards at a comfortable reading width (Support channels and similar set-up pages). */
+.stack { display: grid; gap: var(--gap); max-width: 1000px; }
+.stack > .card { margin-bottom: 0; }
