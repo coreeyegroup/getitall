@@ -66,7 +66,7 @@ function Overview() {
             <span className="hint">{levels.map((l) => `${places.filter((p) => p.level === l).length} ${l === 'city' ? 'cities' : l + 's'}`).join(' · ')}</span>
           </Link>
         ) : null}
-        <Link className="card stat" href="/account/"><span className="label">Signed in as</span><b style={{ fontSize: '1.2rem' }}>{me.person.name}</b>
+        <Link className="card stat" href="/account/"><span className="label">Signed in as</span><b className="name">{me.person.name}</b>
           <span className="hint">{me.assignments.length ? `${me.assignments.length} role${me.assignments.length > 1 ? 's' : ''}` : me.staff ? 'No staff role yet' : 'Partner or customer account'}{me.mfa.verified ? ' · authenticator on' : ''}</span>
         </Link>
       </div>
