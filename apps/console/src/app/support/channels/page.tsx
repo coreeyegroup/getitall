@@ -51,7 +51,7 @@ function Channels() {
     <>
       <p className="muted">Connect a messenger, press <b>Test connection</b>, then <b>Connect webhook</b>, then <b>Switch on</b>. Keys are stored encrypted and never shown again.</p>
       {!view.data.secretKeyReady ? <p className="error">This server has no GETITALL_SECRET_KEY, so keys cannot be saved here. Run the platform update, which creates it.</p> : null}
-      <div className="split">
+      <div className="stack">
         <ChannelCard key={`wa-${view.data.whatsapp.version}`} c={view.data.whatsapp} onChange={view.reload} />
         <ChannelCard key={`tg-${view.data.telegram.version}`} c={view.data.telegram} onChange={view.reload} />
       </div>
