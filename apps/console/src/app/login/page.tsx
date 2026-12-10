@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Me } from '../../lib/api';
+import { ThemeSwitch } from '../../lib/theme';
 import { ErrorNote, Field, useAction } from '../../lib/ui';
 
 type Step = 'checking' | 'password' | 'phone' | 'code' | 'enrol' | 'mfa' | 'change';
@@ -169,6 +170,7 @@ export default function LoginPage() {
             <div className="row"><button disabled={busy}>Save and continue</button><button type="button" className="secondary" onClick={restart}>Cancel</button></div>
           </form>
         ) : null}
+        <div className="theme-row"><ThemeSwitch /></div>
       </div>
     </main>
   );

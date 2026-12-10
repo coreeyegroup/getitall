@@ -4,6 +4,27 @@ One entry per release, newest first. Heading: `## [x.y.z] · YYYY-MM-DD · Agent
 note for the next agent or person: what changed, gap IDs, decision (DEC) and work item (MW), what was not verified,
 and what is next. Rules: `AGENTS.md`. Releases 0.1.0–0.8.0 are described in `README.md` and `docs/`.
 
+## [0.32.0] · 2026-12-10 · Agent: Claude
+- **Console: second visual pass and light, dark and system themes** (DEC-44, MW-26). Owner feedback after 0.31.0:
+  fonts too small, alignment still off, too much space between lines.
+  - **Type scale:** body text 15 px (16 px on phones), labels and hints 13.5 px (were 11–12 px), headings 17/24 px,
+    figures on Home 30 px. Line height 1.45 for text and 1.3 inside tables, labels and lists; paragraph and list gaps
+    tightened.
+  - **Spacing and alignment:** a 4 px spacing grid; every input, select and button is 38 px high (32 px inside tables),
+    so filter bars and form rows line up; checkboxes centred on their label; table cells centred vertically; buttons
+    in a row of fields sit on the field line; facts lists align on the text baseline. With a record open the list and
+    the detail share the width equally; below 1180 px they stack. On phones tables keep each row on one line and scroll
+    sideways instead of breaking words, and the brand text no longer squeezes the search box.
+  - **Themes:** Light, Dark or System (follows the device) in the account menu and on the login screen; remembered on
+    the device; applied before the first paint, so a dark choice never flashes white. Every colour is a token with a
+    light and a dark value (status badges, notices, errors, support chat bubbles, dialogs, the QR code stays on white).
+    Invoices always print in light colours.
+- Verified: lint, types, console build, smoke, the full browser test (now also switches to Dark, reloads, checks it
+  stays, and returns to System), every console route and every opened record in light and dark at 1360 px and 390 px
+  with no console errors and no links to missing pages, both release checks. API unchanged (unit tests not affected).
+- Not verified: Safari and Firefox; contrast measured by eye against the palette, not with a tool. The 0.16 storefront
+  on getitall.in is a separate code base and was not changed.
+
 ## [0.31.0] · 2026-12-09 · Agent: Claude
 - **Console redesign and flow fixes after a page-by-page audit** (DEC-43, MW-25). Every console screen was opened in
   Chromium as the owner, on desktop (1360 px) and phone (390 px), and compared with Shopify admin, Amazon Seller Central

@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, holds, Problem, query, type Me, type Place } from './api';
+import { ThemeSwitch } from './theme';
 import { ErrorNote } from './ui';
 
 interface ConsoleState {
@@ -211,6 +212,7 @@ function UserMenu({ name, initials, onLogout }: { name: string; initials: string
       {open ? (
         <div className="menu-pop" role="menu">
           <div className="head"><b>{name}</b></div>
+          <div className="theme-row"><span className="muted">Theme</span><ThemeSwitch /></div>
           <Link href="/account/" role="menuitem" onClick={() => setOpen(false)}>My account</Link>
           <button type="button" role="menuitem" onClick={onLogout}>Log out</button>
         </div>

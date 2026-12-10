@@ -453,7 +453,17 @@ try {
   check(await lead.getByRole('button', { name: 'India' }).count() === 0, 'places above the scope are not offered');
   await shot(lead, 'city-manager-places');
 
+  // 0.32.0: the theme choice applies at once and survives a reload; System follows the device again.
   await owner.getByRole('button', { name: /Account menu/ }).click();
+  await owner.getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Dark' }).click();
+  check(await owner.evaluate(() => document.documentElement.dataset.theme) === 'dark', 'Dark theme should apply at once');
+  await owner.reload();
+  await owner.getByRole('button', { name: /Account menu/ }).waitFor();
+  check(await owner.evaluate(() => document.documentElement.dataset.theme) === 'dark', 'the Dark theme should survive a reload');
+  await shot(owner, 'theme-dark');
+  await owner.getByRole('button', { name: /Account menu/ }).click();
+  await owner.getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'System' }).click();
+  check(await owner.evaluate(() => document.documentElement.dataset.theme) === undefined, 'System should follow the device');
   await owner.getByRole('menuitem', { name: 'Log out' }).click();
   await owner.waitForURL('**/console/login/');
   await owner.goto(`${base}/console/settings/`);
